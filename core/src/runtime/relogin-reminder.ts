@@ -13,6 +13,26 @@ interface OfflineReminderPayload {
     offlineMs?: number;
 }
 
+/** 统一生成账号标识：优先账号名，附带 ID 以便重名账号也能区分。 */
+function formatAccountLabel(accountName?: string, accountId?: string): string {
+    const name = String(accountName || '').trim();
+    const id = String(accountId || '').trim();
+    if (name && id) return `${name}（ID: ${id}）`;
+    if (name) return name;
+    if (id) return `ID: ${id}`;
+    return '';
+}
+
+/** 在推送正文追加账号标识；企微机器人等渠道只发送 content 而忽略 title，仅靠标题带账号名会丢失信息。 */
+function appendAccountLabel(content: string, accountName?: string, accountId?: string): string {
+    const label = formatAccountLabel(accountName, accountId);
+    if (!label) return content;
+    const marker = `账号：${label}`;
+    const name = String(accountName || '').trim();
+    if (content.includes(marker) || (name && content.includes(name))) return content;
+    return `${content}\n${marker}`;
+}
+
 function createReloginReminderService(options: ReloginReminderOptions) {
     const { store, sendPushooMessage, log } = options;
 
@@ -41,7 +61,7 @@ function createReloginReminderService(options: ReloginReminderOptions) {
         const accountId = String(payload.accountId || '').trim();
         const accountName = String(payload.accountName || '').trim();
         const baseTitle = String(payload.title || '').trim();
-        const content = String(payload.content || '').trim();
+        const content = appendAccountLabel(String(payload.content || '').trim(), accountName, accountId);
         const title = accountName ? `${baseTitle} ${accountName}` : baseTitle;
         const logLabel = String(payload.logLabel || '事件提醒').trim() || '事件提醒';
         try {
@@ -101,4 +121,4 @@ function createReloginReminderService(options: ReloginReminderOptions) {
     return { getOfflineAutoDeleteMs, triggerOfflineReminder, sendConfiguredPush };
 }
 
-module.exports = { createReloginReminderService };
+module.exports = { createReloginReminderService, formatAccountLabel, appendAccountLabel };

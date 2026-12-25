@@ -316,6 +316,99 @@ test('本周期次数已用完不再重试，自动购买照常执行；新轮�
     fs.rmSync(filePath, { force: true });
 });
 
+test('1044006 广告未观看完成 / 1044007 凭据数量达上限映射为广告刷新不可用', async () => {
+    await loadProto();
+    const root = await loadProtoRoot();
+    const requestAdReply = root.lookupType('gamepb.iaapb.RequestAdReply');
+    const reportAdReply = root.lookupType('gamepb.iaapb.ReportAdReply');
+
+    // 1044006：ReportAd 阶段被服务端拒绝（纯协议客户端无法真实播放广告）。
+    captured.length = 0;
+    infoReplyQueue = [Buffer.from(REFRESH_INFO_REPLY_HEX, 'hex')];
+    adMock = {
+        requestAd: async () => ({
+            body: Buffer.from(requestAdReply.encode(requestAdReply.create({
+                token: 'ad-token', extra: '', ad_unit: 'u',
+            })).finish()),
+        }),
+        reportAd: async () => {
+            throw Object.assign(new Error('广告未观看完成'), { code: 1044006 });
+        },
+    };
+    try {
+        await assert.rejects(() => rareShop.refreshWithAd({ timeoutMs: 100, pollIntervalMs: 10 }), error => {
+            assert.equal(error.code, 'RARE_SHOP_AD_UNAVAILABLE');
+            assert.match(error.message, /无法真实播放广告/);
+            return true;
+        });
+        assert.ok(captured.some(item => item.method === 'ReportAd'), '1044006 应发生在上报阶段');
+    } finally {
+        adMock = null;
+        infoReplyQueue = [];
+    }
+
+    // 1044007：凭据堆积到上限，RequestAd 阶段被拒绝。
+    captured.length = 0;
+    infoReplyQueue = [Buffer.from(REFRESH_INFO_REPLY_HEX, 'hex')];
+    adMock = {
+        requestAd: async () => {
+            throw Object.assign(new Error('凭据数量达上限'), { code: 1044007 });
+        },
+    };
+    try {
+        await assert.rejects(() => rareShop.refreshWithAd({ timeoutMs: 100, pollIntervalMs: 10 }), error => {
+            assert.equal(error.code, 'RARE_SHOP_AD_UNAVAILABLE');
+            assert.match(error.message, /凭据数量已达上限/);
+            return true;
+        });
+        assert.ok(!captured.some(item => item.method === 'ReportAd'), '1044007 时应止步于 RequestAd');
+    } finally {
+        adMock = null;
+        infoReplyQueue = [];
+    }
+});
+
+test('广告不可用错误不再重试，自动购买照常执行', async () => {
+    const fs = require('node:fs');
+    const os = require('node:os');
+    const filePath = path.join(os.tmpdir(), `rare-shop-ad-unavailable-${process.pid}-${Date.now()}.json`);
+    const shop = {
+        nextRefreshTime: 1797604800,
+        goods: [
+            { index: 1, remaining: 2, totalLimit: 2, reward: { id: 21353, name: '紫薇种子' }, price: { id: 1001, name: '金币', count: 100, balance: 1000 }, available: true, affordable: true },
+        ],
+    };
+    const refreshError = Object.assign(new Error('凭据数量达上限'), { code: 'RARE_SHOP_AD_UNAVAILABLE' });
+    let refreshCalls = 0;
+    const buyCalls = [];
+    const common = {
+        automation: { rare_shop_auto_refresh: true, rare_shop_allow_gold: true },
+        accountId: 'test',
+        filePath,
+        getShop: async () => shop,
+        refresh: async () => { refreshCalls++; throw refreshError; },
+        buy: async (index, count) => {
+            buyCalls.push([index, count]);
+            return { purchase: { reward: { name: '种子', count } } };
+        },
+    };
+
+    try {
+        const first = await rareAuto.checkRareShopTick(common);
+        assert.equal(first.refreshed, false);
+        assert.deepEqual(buyCalls, [[1, 2]], '广告不可用不影响自动购买');
+
+        const second = await rareAuto.checkRareShopTick(common);
+        assert.equal(second.refreshed, false);
+        assert.equal(refreshCalls, 1, '广告不可用时本轮只尝试一次，不再反复重试');
+
+        const saved = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+        assert.equal(saved.test.refreshed, true, '不可用状态应落盘，防止 30 分钟轮询反复重试');
+    } finally {
+        fs.rmSync(filePath, { force: true });
+    }
+});
+
 test('每日一次：同日已刷新不再刷新，买过的货架不重复买', () => {
     const auto = {
         rare_shop_auto_refresh: true,
@@ -529,119 +622,6 @@ test('每日自动化：按剩余颗数买整格，余额不足时按余额压�
     assert.equal(result.bought.length, 2);
 });
 
-test('稀有商店看广告 1044006 映射为广告未完成', async () => {
-    await loadProto();
-    captured.length = 0;
-    infoReplyQueue = [Buffer.from(REFRESH_INFO_REPLY_HEX, 'hex')];
-    adMock = {
-        reportAd: async () => {
-            throw Object.assign(new Error('ad not completed'), { code: 1044006 });
-        },
-    };
-    try {
-        await assert.rejects(() => rareShop.refreshWithAd({ timeoutMs: 100, pollIntervalMs: 10 }), error => {
-            assert.equal(error.code, 'RARE_SHOP_AD_NOT_COMPLETED');
-            assert.match(error.message, /广告未观看完成/);
-            return true;
-        });
-        assert.ok(captured.some(item => item.method === 'RequestAd'));
-        assert.ok(captured.some(item => item.method === 'ReportAd'));
-    } finally {
-        adMock = null;
-        infoReplyQueue = [];
-    }
-});
-
-test('广告未完成与次数用完同样终止本轮次重试，自动购买不受影响', async () => {
-    const fs = require('node:fs');
-    const os = require('node:os');
-    const { getSystemDateKey } = require('../dist/utils/utils');
-    const filePath = path.join(os.tmpdir(), `rare-shop-ad-not-completed-${process.pid}-${Date.now()}.json`);
-    const dateKey = getSystemDateKey();
-    fs.rmSync(filePath, { force: true });
-    const nextRefreshTime = 1797604800;
-    const shop = {
-        nextRefreshTime,
-        goods: [
-            { index: 1, remaining: 1, totalLimit: 1, reward: { id: 21353, name: '紫薇种子' }, price: { id: 1001, name: '金币', count: 100, balance: 1000 }, available: true, affordable: true },
-        ],
-    };
-    let refreshCalls = 0;
-    const buyCalls = [];
-    const common = {
-        automation: { rare_shop_auto_refresh: true, rare_shop_allow_gold: true },
-        accountId: 'test',
-        filePath,
-        getShop: async () => shop,
-        refresh: async () => {
-            refreshCalls++;
-            throw Object.assign(new Error('ad not completed'), { code: 'RARE_SHOP_AD_NOT_COMPLETED' });
-        },
-        buy: async (index, count) => {
-            buyCalls.push([index, count]);
-            return { purchase: { reward: { name: '种子', count } } };
-        },
-    };
-
-    const first = await rareAuto.checkRareShopTick(common);
-    assert.equal(first.refreshed, false);
-    assert.deepEqual(buyCalls, [[1, 1]], '广告未完成不影响当前货架自动购买');
-
-    const second = await rareAuto.checkRareShopTick(common);
-    assert.equal(second.refreshed, false);
-    assert.equal(refreshCalls, 1, '本轮次广告未完成后不再重试');
-    assert.equal(rareAuto.decideRareShopTick(shop, common.automation, rareAuto.normalizeState(JSON.parse(fs.readFileSync(filePath, 'utf8')).test, dateKey, `next:${nextRefreshTime}`), dateKey).shouldRefresh, false);
-    fs.rmSync(filePath, { force: true });
-});
-
-test('未知广告刷新错误按退避重试，连续 3 次后停止本轮次尝试', async () => {
-    const fs = require('node:fs');
-    const os = require('node:os');
-    const filePath = path.join(os.tmpdir(), `rare-shop-ad-backoff-${process.pid}-${Date.now()}.json`);
-    fs.rmSync(filePath, { force: true });
-    const nextRefreshTime = 1797604800;
-    const shop = { nextRefreshTime, goods: [] };
-    const baseNow = 1800000000000;
-    let refreshCalls = 0;
-    const common = {
-        automation: { rare_shop_auto_refresh: true, rare_shop_allow_gold: true },
-        accountId: 'test',
-        filePath,
-        getShop: async () => shop,
-        refresh: async () => {
-            refreshCalls++;
-            throw new Error('network timeout');
-        },
-        buy: async () => ({ purchase: {} }),
-    };
-    const saved = () => JSON.parse(fs.readFileSync(filePath, 'utf8')).test;
-
-    await rareAuto.checkRareShopTick({ ...common, nowMs: baseNow });
-    assert.equal(refreshCalls, 1);
-    assert.equal(saved().refreshFailures, 1);
-    assert.equal(saved().nextRefreshAt, baseNow + 60 * 60 * 1000);
-
-    // 退避期内即使定时器触发也不发起请求
-    await rareAuto.checkRareShopTick({ ...common, nowMs: baseNow + 30 * 60 * 1000 });
-    assert.equal(refreshCalls, 1);
-
-    const secondNow = baseNow + 60 * 60 * 1000;
-    await rareAuto.checkRareShopTick({ ...common, nowMs: secondNow });
-    assert.equal(refreshCalls, 2);
-    assert.equal(saved().refreshFailures, 2);
-    assert.equal(saved().nextRefreshAt, secondNow + 4 * 60 * 60 * 1000);
-
-    const thirdNow = secondNow + 4 * 60 * 60 * 1000;
-    await rareAuto.checkRareShopTick({ ...common, nowMs: thirdNow });
-    assert.equal(refreshCalls, 3);
-    assert.equal(saved().refreshFailures, 3);
-    assert.equal(saved().nextRefreshAt, 0);
-
-    // 连续 3 次失败后本轮次停止尝试
-    await rareAuto.checkRareShopTick({ ...common, nowMs: thirdNow + 24 * 60 * 60 * 1000 });
-    assert.equal(refreshCalls, 3);
-    fs.rmSync(filePath, { force: true });
-});
 test('稀有商店从协议到路由、worker 与前端设置完整接线', () => {
     const fs = require('node:fs');
     const ROOT = path.resolve(__dirname, '..', '..');

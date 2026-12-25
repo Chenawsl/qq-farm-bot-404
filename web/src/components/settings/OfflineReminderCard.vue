@@ -160,6 +160,9 @@ const config = defineModel<OfflineReminderConfig>('config', { required: true })
           type="text"
           placeholder="提醒内容"
         />
+        <p class="text-xs text-gray-500 dark:text-gray-400">
+          通知正文会自动附带下线账号名称与 ID（如“账号：喧嚣（ID: 1）”），无需手动填写。
+        </p>
       </template>
     </div>
 

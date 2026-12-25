@@ -38,6 +38,8 @@ export interface DeviceIdentity {
     /** 手游助手附带的设备实例标识。 */
     nuttyUuid: string;
     pgvPvid: string;
+    /** 来源标记：generated 是本机随机生成的占位身份，imported 是从官方客户端抓包导入的身份。 */
+    source?: 'generated' | 'imported';
 }
 
 const HEX_RE = /^[0-9a-f]+$/;
@@ -58,6 +60,7 @@ function generateIdentity(): DeviceIdentity {
         gameassistClientId: randomUUID(),
         nuttyUuid: randomUUID(),
         pgvPvid: randomHex(16),
+        source: 'generated',
     };
 }
 
@@ -72,17 +75,27 @@ function isValidIdentity(value: any): value is DeviceIdentity {
         typeof value.appstoreClientId === 'string' && UUID_RE.test(value.appstoreClientId) &&
         typeof value.gameassistClientId === 'string' && UUID_RE.test(value.gameassistClientId) &&
         typeof value.nuttyUuid === 'string' && UUID_RE.test(value.nuttyUuid) &&
-        typeof value.pgvPvid === 'string' && value.pgvPvid.length === 16 && HEX_RE.test(value.pgvPvid)
+        typeof value.pgvPvid === 'string' && value.pgvPvid.length === 16 && HEX_RE.test(value.pgvPvid) &&
+        (value.source === undefined || value.source === 'generated' || value.source === 'imported')
     );
 }
 
 let cachedPath = '';
+let cachedMtimeMs = -1;
 let cachedIdentity: DeviceIdentity | null = null;
 
 function identityFilePath(): string {
     return process.env.WX_DEVICE_IDENTITY_FILE
         ? path.resolve(process.env.WX_DEVICE_IDENTITY_FILE)
         : getDataFile(IDENTITY_FILE_NAME);
+}
+
+function fileMtimeMs(file: string): number {
+    try {
+        return fs.statSync(file).mtimeMs;
+    } catch {
+        return -1;
+    }
 }
 
 /** 是否已有本机导入 / 生成的身份文件（界面与诊断用，不读取内容）。 */
@@ -94,9 +107,19 @@ export function hasDeviceIdentity(): boolean {
     }
 }
 
+/** 身份是否来自官方客户端抓包导入；随机生成的占位身份会被网关判 403 / -107。 */
+export function hasImportedDeviceIdentity(): boolean {
+    try {
+        const parsed = JSON.parse(fs.readFileSync(identityFilePath(), 'utf8'));
+        return isValidIdentity(parsed) && parsed.source === 'imported';
+    } catch {
+        return false;
+    }
+}
+
 /** 只暴露身份文件的来源与是否存在，绝不返回指纹内容。 */
-export function describeDeviceIdentity(): { file: string; present: boolean } {
-    return { file: identityFilePath(), present: hasDeviceIdentity() };
+export function describeDeviceIdentity(): { file: string; present: boolean; imported: boolean } {
+    return { file: identityFilePath(), present: hasDeviceIdentity(), imported: hasImportedDeviceIdentity() };
 }
 
 /**
@@ -105,16 +128,18 @@ export function describeDeviceIdentity(): { file: string; present: boolean } {
  */
 export function getDeviceIdentity(): DeviceIdentity {
     const file = identityFilePath();
-    if (cachedIdentity && cachedPath === file) return cachedIdentity;
+    let mtimeMs = fileMtimeMs(file);
+    // 文件被导入工具替换后自动重读，避免运行中的服务一直用首次生成的占位身份。
+    if (cachedIdentity && cachedPath === file && cachedMtimeMs === mtimeMs) return cachedIdentity;
 
     let identity: DeviceIdentity | null = null;
-    try {
-        if (fs.existsSync(file)) {
+    if (mtimeMs >= 0) {
+        try {
             const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
             if (isValidIdentity(parsed)) identity = parsed;
+        } catch {
+            identity = null;
         }
-    } catch {
-        identity = null;
     }
 
     if (!identity) {
@@ -122,6 +147,7 @@ export function getDeviceIdentity(): DeviceIdentity {
         try {
             fs.mkdirSync(path.dirname(file), { recursive: true });
             fs.writeFileSync(file, `${JSON.stringify(identity, null, 2)}\n`, { mode: 0o600 });
+            mtimeMs = fileMtimeMs(file);
         } catch (error: any) {
             console.warn('[wx-login-diag] device_identity persist failed', String(error?.message || error).slice(0, 160));
         }
@@ -129,12 +155,14 @@ export function getDeviceIdentity(): DeviceIdentity {
 
     cachedPath = file;
     cachedIdentity = identity;
+    cachedMtimeMs = mtimeMs;
     return identity;
 }
 
 /** 清空进程内缓存：测试或替换身份文件后重新加载。 */
 export function resetDeviceIdentityCache(): void {
     cachedPath = '';
+    cachedMtimeMs = -1;
     cachedIdentity = null;
 }
 

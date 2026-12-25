@@ -127,3 +127,45 @@
   `core/docs/activity-update-runbook.md`，并新增
   `npm run inspect:activity-har -- <HAR>` 脱敏检查命令，后续活动按“完整抓包、协议表、
   官方资源、种子/植物/果实映射、分层接入、离线与在线验收”流程更新。
+
+## 2026-12-19 应用宝回调诊断改进（已构建，待下次重启生效）
+
+- 结论：应用宝回调成功依赖「真实设备身份（用户从官方客户端抓包导入的 guid/qimei/yybClient-id）+ 扫码前 `guidRegistrar.current(guid)` 向 subscribe 网关注册」。12/18 18:59 与 12/19 10:26 日志均出现 `pcyyb_oauth` 302 / ok，`wx-credentials.json` 已保存 `provider: appstore` 凭据并自动连回。
+- 重新合入诊断改进（当前部署 commit `71eed665…` 未包含）：
+  - `callback-probe.ts` 把失败回调的 `bizCode` 带回 `ProbeOutcome`；`appstore.ts` / `gameassist.ts` 抛 `ChannelExchangeError` 时透传 `outcome.bizCode`，界面不再只显示笼统的 HTTP 403。
+  - `device-identity.ts` 增加 `source: 'generated' | 'imported'`、`hasImportedDeviceIdentity()` 与按文件 mtime 失效缓存；`tools/wx-import-identity.cjs` 导入后写 `source: 'imported'`；`service.ts` 的 `-107` 提示区分未导入 / 随机占位 / 导入后仍被拒。
+  - 应用宝 subscribe 改为 PONG 后保持连接（握手带设备 Cookie / UA / Origin），`OAuthSpec.cleanup` + `WxLoginSession.cleanup` 在 confirm 成功、任务销毁或建码失败时关闭；`createQrSession` 把渠道激活错误转成中文提示。
+- 验证：`tsc`（core + client）通过；wx-login 相关测试 28/28 通过。为不打断在线账号，本次只改源码并构建 `core/dist`，未重启 3008 服务；下次重启/部署后生效。
+- 部署提醒：必须保留 `appstore.ts` 的 `await guidRegistrar.current(guid, …)` 和 `core/data/wx-device-identity.json`（真实身份，不入库）。
+
+## 2026-12-20 更新到 464ef0f（修复网关发送节流导致的超时）
+
+- 上游仓库 `muyuewang/qq-farm-bot-404`；从 `2c103685` 更新到 `464ef0f30a1b0ffbfedd1e2d51f97fa87a41e768`（12/20 16:53 本地时间）。
+- 关键修复：`cc1b42b` 移除 `core/src/utils/gateway-pacing.ts`（`GatewayPacer`）及 `network.ts` 中的发送节流等待；这正是 12/20 15:26–15:28 出现 AntiData/Bag/Heartbeat 连续超时、账号 `heartbeat_timeout` 停止的原因。更新版还包含 `8016f9b` 面板超时、`3ff58ad` 牧场概览缓存、`49f7c8c` 牧场场景恢复不强制断线、`automation-lock` 任务间隔等修复。
+- 更新方式：按 compare 的 71 个变更文件从 jsDelivr/GitHub API 拉取并逐一校验 Git blob SHA（71/71 一致）；被修改的 60 个旧文件备份在 `qq-farm-bot-404.source-backup-20261220-2c103685`。`core/data`、`qqfarm-local/local-overrides` 的 11 个本地改动均保留（71 个上游文件中不含这些文件）。
+- 清理：删除残留的 `core/dist/utils/gateway-pacing.{js,d.ts,js.map,d.ts.map}`；当前 `core/src` 与 `core/dist` 均无 `gateway-pacing` 引用。
+- 验证：`tsc`（core + client）通过；`vite build` 通过；wx-login 与本次上游改动相关测试 105/105 通过；重启 3008 服务后「喧嚣」于 17:40:16 登录成功并在线。`.deployed-commit` 已写入 `464ef0f…`。
+- 备注：`D:\Data\TeleAgent的工作空间\.tools\git\cmd\git.exe` 存在但未加入 PATH；通过 corepack 的 pnpm 因无法下载 pnpm 包失败，Web 构建直接使用 `web/node_modules/vite/bin/vite.js build`。QQ 账号「开心。」仍离线（NapCat 的 QQ 未登录），与本轮更新无关。
+
+## 2026-12-21 更新到 11323497（应用宝2 渠道与牧场奖励等）
+
+- 上游仓库 `muyuewang/qq-farm-bot-404`；从 `464ef0f30a1b0ffbfedd1e2d51f97fa87a41e768` 更新到 `11323497b1b279627904ddf481eb4b1800f27a55`（12/21 16:55 本地提交时间）。compare 共 72 个文件：38 修改、33 新增、1 删除；包含应用宝2 渠道、原生取码、刷新/预检、牧场奖励与发光礼包、好友亲密度字段等。
+- 本地覆盖 11 个文件保留：`core/src/runtime/runtime-engine.ts`、`core/src/services/wx-login/channels/types.ts`、`core/src/services/wx-login/service.ts` 3 个与上游同文件走三方合并，保留应用宝诊断改进、`cleanup` 关闭逻辑以及 QQ 自动换 Code 与 `shutdown`；合并结果已同步回 `qqfarm-local/local-overrides/`。`core/data` 未覆盖。
+- 更新方式：`D:/Data/TeleAgent的工作空间/.temp/apply-update-11323497.mjs` 按 compare 从 jsDelivr/GitHub API 拉取并校验 Git blob SHA；被修改的旧文件备份在 `qq-farm-bot-404.source-backup-20261221-464ef0f`；72 文件复检 0 不一致、冲突标记 0；上游移除的 `web/tests/friend-candidate-intimacy.test.mjs` 已删除。
+- 验证：core `tsc --noEmit`、web `vue-tsc -b`、core build、web `vite build` 均通过；Web 测试 38 文件 259/259 通过。Core 完整测试 1097 项：1095 通过、2 项失败——`core/tests/current-change-coverage.test.js` 因 `spawnSync git ENOENT`（环境项，仓库无 `.git`）；`core/tests/yishu-sell-config.test.js` 期望 `14:00` 实际 `undefined`（上游默认配置的既有测试/配置不一致，与本次 72 个更新文件无关）。
+- 服务：17:57:48 重启 3008 服务，新 PID 12744；「永远」「喧嚣」于 17:57:51 登录成功，「开心。」经本地 qq-code-recovery 自动换 QQ Code 后于 17:57:58 登录成功（Lv138）。`.deployed-commit` 已写入 `11323497…`。
+
+## 2026-12-21 修复牧场不运行的调度门控
+
+- 症状：12/20 12:46 本地时间之后服务日志不再出现牧场巡查。18:32 的调度诊断（`ranch_diag`）显示：`unified=true queued=false farmRun=false friendRun=false initFarm=true initFriend=false deferred=0s done=false nextIn=0s unlocked=[1,2] scene=1 ranch=true/true/true/true friend=true`。
+- 原因：三个账号的好友巡查间隔都配置为 `friendMin/friendMax=28800/28810` 秒（8 小时）。`core/src/core/worker.ts` 的 `ranchNextRunAt()` 之前要求 `initialFriendCheckDone`，而该变量只在好友巡查实际执行后才会置位，导致登录后 `ranchNextRunAt()` 返回 `Infinity`，牧场要等 8 小时后的首次好友巡查完成才会开始。
+- 修复：移除 `initialFriendCheckDone` 门控及变量（保留 `initialFarmCheckDone`，牧场好友名单本来就在进入牧场场景后按场景单独同步）。`core/src/core/worker.ts` 已加入 `qqfarm-local/local-overrides.json` 和 `qqfarm-local/local-overrides/core/src/core/worker.ts`，共 12 个本地覆盖。
+- 验证：core `tsc` 与 `tsc -p tsconfig.client.json` 均通过；18:35 重启 3008 服务（PID 10056）；18:40:19 起日志恢复牧场巡查动作（牧场研究、抚摸狐狸/骆驼、任务奖励、每日分享、清理、出售、集市兑换、购买等），确认三账号牧场已恢复运行。
+- 注意：牧场恢复后 18:40:42–18:42:38「喧嚣」出现 `ReportShare`/`AntiData`/`PlayerSceneLogin` 请求超时，18:42:38 心跳连续 5 次 miss 后以 `heartbeat_timeout` 停止运行并等待重新登录；另两个账号继续在线。该现象与牧场恢复同时发生，仍需进一步观察。
+
+## 2026-12-21 更新到 16d6cdeb（稀有商店与配置修复）
+
+- 上游仓库 `muyuewang/qq-farm-bot-404`；从 `11323497b1b279627904ddf481eb4b1800f27a55` 更新到 `16d6cdeb25cb1ed375a9a9686d09b42d24c732eb`（12/21 18:57 北京时间），compare 共 79 个文件、12 个提交：稀有商店超变图鉴筛选、金币/金豆豆买宠物卡、移除稀有商店钻石自动购买、场景装扮分组修复、客户端默认版本对齐 1.18.2.25、货币流水显式归因、扫码启动窗口误报 500 修复等。
+- 更新方式：`D:/Data/TeleAgent的工作空间/.temp/apply-update-16d6cdeb.mjs` 按 GitHub compare 应用文本 patch 并校验 Git blob SHA；worker.ts 用合并版（上游 4 处 `runWithLedgerSource` 货币流水归因 + 本地 `initialFriendCheckDone` 门控移除，0 冲突）；旧文件备份在 `qq-farm-bot-404.source-backup-20261221-11323497`。dry-run 与实应用均 77 应用 + 1 合并 + 2 wasm 单独处理 + 0 失败。
+- WASM：QQ 版 `tsdk.wasm` 与新增 `tsdk-v3.9.0.1797585980.wasm` 从 GitHub API raw 拉取，sha1 校验一致、161134 字节；`tsdk-runtime.ts` 的 `TSDK_VERSION` 改为 `v3.9.0.1797585980`、`TSDK_SHA256` 改为 `f8c532f8a58ef6bd4db16de31d1713a5bdbc1df77bfe8f74465b392e6a61e0b3`，落地 sha256 校验一致；微信版 `tsdk-wx.wasm` 不变（v3.9.0.1797585237 / `8d7225d9…`）。
+- 验证：core `tsc` 与 `tsc -p tsconfig.client.json` 均通过；`vite build` 通过；20:23 重启 3008 服务（PID 5816），新 QQ TSDK `v3.9.0.1797585980` 初始化成功，「永远」(Lv127)、「喧嚣」(Lv129，此前掉线账号本次已恢复登录)、「开心。」(Lv138) 三账号全部登录成功，牧场巡查/清理/升级检测正常。`.deployed-commit` 已写入 `16d6cdeb…`。watchdog 已恢复。

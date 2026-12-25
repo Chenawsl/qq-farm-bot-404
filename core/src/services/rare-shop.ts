@@ -7,6 +7,9 @@ export {};
  * - IaaService.RequestAd({ ad_unit_id: 10002, scene: 1 }) → ReportAd({ token, result: 0 })
  *   → 服务端刷新货架（status 增加、库存补满）并推送 RefreshShopRefreshedNotify；
  *   每期看广告刷新仅一次，次数用完时 RequestAd 返回 1004019；
+ *   纯协议客户端无法真实播放广告：ReportAd 返回 1044006（广告未观看完成），
+ *   反复只领凭据不上报会让凭据堆积，RequestAd 随后返回 1044007（凭据数量达上限）；
+ *   这两种都映射为 RARE_SHOP_AD_UNAVAILABLE，今日不再重试。
  * - ShopService.RefreshShopBuy({ shop_id: 8, source: 货架 status, index, count }) 购买。
  *   status/source：1=普通货架，2=看广告刷新后的货架（2026-12-18 微信抓包，
  *   看广告推送 source=2 后 RefreshShopInfo.status=2，购买请求 source 必须同为 2，否则参数错误）。
@@ -24,7 +27,9 @@ const RARE_SHOP_ID = 8;
 const AD_UNIT_ID = 10002;
 const AD_SCENE = 1;
 const AD_PERIOD_USED_CODE = 1004019;
-const AD_NOT_COMPLETED_CODE = 1044006;
+// 纯协议客户端无法真实观看广告：上报不通过 / 凭据堆积到上限，均视为看广告刷新不可用。
+const AD_NOT_WATCHED_CODE = 1044006;
+const AD_TOKEN_LIMIT_CODE = 1044007;
 const AD_REFRESH_POLL_INTERVAL_MS = 500;
 const AD_REFRESH_TIMEOUT_MS = 12_000;
 const BUY_SOURCE = 1;
@@ -83,12 +88,15 @@ async function getShopInfo(): Promise<any> {
 }
 
 function mapAdError(error: any): never {
-    const code = Number(error?.code);
-    if (code === AD_PERIOD_USED_CODE) {
+    if (Number(error?.code) === AD_PERIOD_USED_CODE) {
         throw businessError('RARE_SHOP_AD_PERIOD_USED', '本周期看广告刷新次数已用完，下一轮货架刷新后再试');
     }
-    if (code === AD_NOT_COMPLETED_CODE) {
-        throw businessError('RARE_SHOP_AD_NOT_COMPLETED', '广告未观看完成，无法自动刷新稀有商店；请手动观看广告或关闭自动刷新');
+    const code = Number(error?.code);
+    if (code === AD_NOT_WATCHED_CODE || code === AD_TOKEN_LIMIT_CODE) {
+        throw businessError('RARE_SHOP_AD_UNAVAILABLE',
+            code === AD_TOKEN_LIMIT_CODE
+                ? '广告凭据数量已达上限，看广告刷新暂不可用，今日不再重试'
+                : '纯协议客户端无法真实播放广告，看广告刷新暂不可用，今日不再重试');
     }
     throw error;
 }
@@ -258,7 +266,8 @@ module.exports = {
     AD_UNIT_ID,
     AD_SCENE,
     AD_PERIOD_USED_CODE,
-    AD_NOT_COMPLETED_CODE,
+    AD_NOT_WATCHED_CODE,
+    AD_TOKEN_LIMIT_CODE,
     GOLD_ITEM_ID: 1001,
     DIAMOND_ITEM_ID: 1004,
     BUY_SOURCE,

@@ -3,7 +3,7 @@ import { getChannel } from './channels/registry';
 import type { ChannelCredential, ChannelId, ScanChannel } from './channels/types';
 import { ChannelExchangeError } from './channels/types';
 import { getNativeWxLoginCode } from './native-protocol';
-import { hasDeviceIdentity, seedDeviceCookies } from './channels/device-identity';
+import { hasDeviceIdentity, hasImportedDeviceIdentity, seedDeviceCookies } from './channels/device-identity';
 import type { WxCredentialCheckpoint, WxCredentialRefreshOptions, WxCredentialRefreshResult, WxCredentialSnapshot } from './types';
 
 const { sanitizeWxCredentialError } = require('./credential-errors');
@@ -54,6 +54,8 @@ export interface WxLoginSession {
     observedAt?: number;
     hostAppId?: string;
     providerData?: Record<string, any>;
+    /** 会话结束时释放的资源（如应用宝 subscribe 长连接）。 */
+    cleanup?: () => void;
 }
 
 export class WxCredentialRefreshError extends Error {
@@ -101,6 +103,9 @@ export function describeChannelError(channel: ScanChannel, error: unknown): stri
             // -107 是网关的设备身份/会话校验失败（RC_NO_AUTH_ERR），不是微信侧拒绝。
             if (!hasDeviceIdentity()) {
                 return `${channel.label}设备身份未通过校验（-107），请先运行 tools/wx-import-identity.cjs 导入本机官方客户端抓包`;
+            }
+            if (!hasImportedDeviceIdentity()) {
+                return `${channel.label}设备身份未通过校验（-107）：当前是本机随机生成的占位身份，官方网关不接受；请用 tools/wx-import-identity.cjs 从官方${channel.label}客户端抓包导入真实设备身份后重试`;
             }
             return `${channel.label}设备身份未通过校验（-107），请重新抓包导入本机设备身份后重试`;
         }
@@ -187,24 +192,34 @@ export class WxLoginService {
         if (channel.login) return channel.login.createQrSession();
         const jar = new CookieJar();
         // 渠道可能需要先做异步激活（应用宝 guid 注册），再生成 OAuth 地址。
-        const spec = await channel.buildOAuth();
+        let spec;
+        try {
+            spec = await channel.buildOAuth();
+        } catch (error) {
+            throw new Error(describeChannelError(channel, error));
+        }
         // 官方客户端的 qq.com 设备身份 Cookie：二维码页、轮询与 OAuth 回调全程携带，
         // 缺这套 Cookie 时 pcyyb_oauth / syzs_oauth 会判 -107 RC_NO_AUTH_ERR。
         if (spec.cookies) seedDeviceCookies(jar, spec.cookies);
-        const page = await httpRequest(spec.url, jar, { headers: spec.headers });
-        if (page.status < 200 || page.status >= 300) {
-            throw new Error(`Unable to create WeChat QR session (HTTP ${page.status})`);
+        try {
+            const page = await httpRequest(spec.url, jar, { headers: spec.headers });
+            if (page.status < 200 || page.status >= 300) {
+                throw new Error(`Unable to create WeChat QR session (HTTP ${page.status})`);
+            }
+            const uuid = /\/connect\/qrcode\/([^"'>\s]+)/.exec(page.body.toString('utf8'))?.[1];
+            if (!uuid) throw new Error('Unable to parse the WeChat QR session');
+            const qr = await httpRequest(`${QR_IMAGE_BASE}${encodeURIComponent(uuid)}`, jar, { headers: spec.headers });
+            if (qr.status < 200 || qr.status >= 300) {
+                throw new Error(`Unable to download WeChat QR image (HTTP ${qr.status})`);
+            }
+            return {
+                session: { channel: channel.id, state: spec.state, jar, uuid, requestHeaders: spec.headers, cleanup: spec.cleanup },
+                qr: qr.body,
+            };
+        } catch (error) {
+            spec.cleanup?.();
+            throw error;
         }
-        const uuid = /\/connect\/qrcode\/([^"'>\s]+)/.exec(page.body.toString('utf8'))?.[1];
-        if (!uuid) throw new Error('Unable to parse the WeChat QR session');
-        const qr = await httpRequest(`${QR_IMAGE_BASE}${encodeURIComponent(uuid)}`, jar, { headers: spec.headers });
-        if (qr.status < 200 || qr.status >= 300) {
-            throw new Error(`Unable to download WeChat QR image (HTTP ${qr.status})`);
-        }
-        return {
-            session: { channel: channel.id, state: spec.state, jar, uuid, requestHeaders: spec.headers },
-            qr: qr.body,
-        };
     }
 
     async poll(session: WxLoginSession): Promise<ScanStatus> {
@@ -299,6 +314,8 @@ export class WxLoginService {
         session.expiresAt = snapshot.expiresAt;
         session.observedAt = snapshot.observedAt;
         // 授权完成后 cookie 不再需要，避免长期持有。
+        session.cleanup?.();
+        session.cleanup = undefined;
         session.jar.clear();
         return { openid: snapshot.openid, loginBuffer: snapshot.loginBuffer, credential: snapshot };
     }
@@ -402,6 +419,8 @@ export class WxLoginService {
     }
 
     destroy(session: WxLoginSession): void {
+        session.cleanup?.();
+        session.cleanup = undefined;
         session.registration?.release();
         session.registration = undefined;
         session.guid = undefined;

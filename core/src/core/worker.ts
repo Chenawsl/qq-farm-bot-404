@@ -141,13 +141,12 @@ let wsErrorHandledAt: number = 0;
 let lastDailyRunDate: string = '';
 let ranchRoutineQueued = false;
 let initialFarmCheckDone = false;
-let initialFriendCheckDone = false;
 let ranchDeferredUntil = 0;
 
 function ranchNextRunAt(): number {
-    // 首轮农场和好友巡查先完成；长好友轮次的访问间隔也不插入场景切换。
+    // 首轮农场巡查先完成；牧场好友名单会在进入牧场后按场景单独同步，不依赖好友巡查的首轮结果。
     if (!unifiedSchedulerRunning || ranchRoutineQueued || farmTaskRunning || friendTaskRunning
-        || !initialFarmCheckDone || !initialFriendCheckDone) return Infinity;
+        || !initialFarmCheckDone) return Infinity;
     // doneToday 现在也覆盖「互动次数已用完、等次日重置」的情况，
     // 此时 nextCheckAt 就是重置时间，不能再直接返回 Infinity，否则第二天不会自己醒来。
     return Math.max(ranchAutomation.getRoutineState().nextCheckAt, ranchDeferredUntil);
@@ -408,7 +407,6 @@ async function runFriendTick(auto: any): Promise<void> {
     // friend 总开关仍控制好友任务总入口；关闭时也要推进到期时间，避免调度器每秒空转。
     if (!auto.friend) {
         nextFriendRunAt = Date.now() + friendMs;
-        initialFriendCheckDone = true;
         return;
     }
 
@@ -429,7 +427,6 @@ async function runFriendTick(auto: any): Promise<void> {
         if (generation === session.runtimeGeneration) {
             nextFriendRunAt = Date.now() + friendMs;
             friendTaskRunning = false;
-            initialFriendCheckDone = true;
             scheduleUnifiedNextTick();
         }
     }
@@ -483,7 +480,6 @@ function scheduleUnifiedNextTick(): void {
 function startUnifiedScheduler(): void {
     if (unifiedSchedulerRunning) return;
     initialFarmCheckDone = false;
-    initialFriendCheckDone = false;
     ranchDeferredUntil = 0;
     businessBackoffMs.ranch = 0;
     unifiedSchedulerRunning = true;

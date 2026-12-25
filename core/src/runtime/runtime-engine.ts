@@ -74,6 +74,7 @@ function createRuntimeEngine(options: RuntimeEngineOptions = {}) {
 
     const wxLogin = new WxLoginService();
     let wxRecovery: any = null;
+    let qqRecovery: any = null;
 
     const { startWorker, stopWorker, restartWorker, callWorkerApi } = createWorkerManager({
         fork,
@@ -102,8 +103,9 @@ function createRuntimeEngine(options: RuntimeEngineOptions = {}) {
             if (onLog) onLog(entry, accountId, accountName);
         },
         onTerminalEvent: (accountId: string, kind: 'kickout' | 'ws_400' | 'disconnect', payload: any) => {
-            if (!wxRecovery) return false;
-            return wxRecovery.onTerminalEvent(accountId, kind, payload);
+            if (wxRecovery && wxRecovery.onTerminalEvent(accountId, kind, payload)) return true;
+            if (qqRecovery && qqRecovery.onTerminalEvent(accountId, kind, payload)) return true;
+            return false;
         },
     });
 
@@ -123,6 +125,16 @@ function createRuntimeEngine(options: RuntimeEngineOptions = {}) {
         ),
         refreshLoginBuffer: (credential: any, refreshOptions?: any) => wxLogin.refreshLoginBuffer(credential, refreshOptions),
         refreshOAuthToken: (credential: any, refreshOptions?: any) => wxLogin.refreshOAuthToken(credential, refreshOptions),
+        log,
+        addAccountLog,
+    });
+
+    // 本地魔改：QQ 区账号掉线/登录被拒时，用常驻的 NapCat QQ 会话现签新 Code 并重连。
+    const { createQqCodeRecoveryService } = require('./qq-code-recovery');
+    qqRecovery = createQqCodeRecoveryService({
+        store,
+        startWorker,
+        isAccountRunning: (accountId: string) => !!workers[accountId],
         log,
         addAccountLog,
     });
@@ -157,9 +169,18 @@ function createRuntimeEngine(options: RuntimeEngineOptions = {}) {
         startWorker,
         stopWorker,
         restartWorker,
-        onManualStart: (accountId: string) => wxRecovery?.onManualStart(accountId),
-        onManualStop: (accountId: string) => wxRecovery?.onManualStop(accountId),
-        onAccountDeleted: (accountId: string) => wxRecovery?.forgetAccount(accountId),
+        onManualStart: (accountId: string) => {
+            wxRecovery?.onManualStart(accountId);
+            qqRecovery?.onManualStart(accountId);
+        },
+        onManualStop: (accountId: string) => {
+            wxRecovery?.onManualStop(accountId);
+            qqRecovery?.onManualStop(accountId);
+        },
+        onAccountDeleted: (accountId: string) => {
+            wxRecovery?.forgetAccount(accountId);
+            qqRecovery?.forgetAccount(accountId);
+        },
         onWxCredentialBound: (accountId: string) => wxRecovery?.bindCredential(accountId),
         onWxReloginConfigChanged: () => wxRecovery?.rescheduleAll(),
         getWxRecoveryStatus: (accountId: string) => wxRecovery?.getStatus(accountId) || null,
@@ -231,6 +252,7 @@ function createRuntimeEngine(options: RuntimeEngineOptions = {}) {
     /** 停服清理：撤销预检/连回定时器并停止 Worker，避免遗留句柄拖住退出。 */
     function shutdown(): void {
         if (wxRecovery) wxRecovery.shutdown();
+        if (qqRecovery && typeof qqRecovery.shutdown === 'function') qqRecovery.shutdown();
         stopAllAccounts();
     }
 

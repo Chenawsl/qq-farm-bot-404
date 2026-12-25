@@ -55,23 +55,37 @@ export function encodeClientFrame(opcode: number, payload: Buffer): Buffer {
     return Buffer.concat([Buffer.from(header), Buffer.from(mask), masked]);
 }
 
-/** 单次握手 + 发一帧 + 等待指定 opcode 的应答帧，读完即断开。 */
+export interface WsRoundTripOptions {
+    /** true 时收到应答后保留底层连接，由调用方 close；默认读完即断开。 */
+    keepAlive?: boolean;
+    /** 追加到握手请求头的字段（如 Cookie / User-Agent / Origin）。 */
+    headers?: Record<string, string>;
+}
+
+export interface WsRoundTripResult {
+    opcode: number;
+    payload: Buffer;
+    close: () => void;
+}
+
+/** 单次握手 + 发一帧 + 等待指定 opcode 的应答帧。 */
 export function wsRoundTrip(
     rawUrl: string,
     opcode: number,
     payload: Buffer,
     expectOpcode: number,
     timeoutMs: number,
-): Promise<{ opcode: number; payload: Buffer }> {
+    options: WsRoundTripOptions = {},
+): Promise<WsRoundTripResult> {
     const target = parseWsUrl(rawUrl);
     return new Promise((resolve, reject) => {
         let settled = false;
         let socket: net.Socket;
-        const finish = (error: Error | null, reply?: { opcode: number; payload: Buffer }) => {
+        const finish = (error: Error | null, reply?: WsRoundTripResult) => {
             if (settled) return;
             settled = true;
             clearTimeout(timer);
-            socket?.destroy();
+            if (error || !options.keepAlive) socket?.destroy();
             if (error) reject(error);
             else resolve(reply!);
         };
@@ -101,6 +115,7 @@ export function wsRoundTrip(
                 'Connection: Upgrade',
                 `Sec-WebSocket-Key: ${key}`,
                 'Sec-WebSocket-Version: 13',
+                ...Object.entries(options.headers || {}).map(([name, value]) => `${name}: ${value}`),
                 '\r\n',
             ].join('\r\n');
             open.write(request);
@@ -150,7 +165,7 @@ export function wsRoundTrip(
                 finish(new Error(`unexpected WebSocket reply opcode: ${opcode0}`));
                 return;
             }
-            finish(null, { opcode: opcode0, payload: Buffer.from(replyPayload) });
+            finish(null, { opcode: opcode0, payload: Buffer.from(replyPayload), close: () => socket?.destroy() });
         });
     });
 }
@@ -158,4 +173,15 @@ export function wsRoundTrip(
 /** 发 PING（opcode 0x09）并等待 PONG（opcode 0x0a）。 */
 export function wsPing(url: string, payload: string, timeoutMs: number): Promise<Buffer> {
     return wsRoundTrip(url, 0x9, Buffer.from(payload, 'utf8'), 0xa, timeoutMs).then((reply) => reply.payload);
+}
+
+/** 发 PING 等 PONG 后保留连接；返回的 close 由调用方在会话结束时调用。 */
+export function wsPingKeepAlive(
+    url: string,
+    payload: string,
+    timeoutMs: number,
+    headers?: Record<string, string>,
+): Promise<{ close: () => void }> {
+    return wsRoundTrip(url, 0x9, Buffer.from(payload, 'utf8'), 0xa, timeoutMs, { keepAlive: true, headers })
+        .then((reply) => ({ close: reply.close }));
 }

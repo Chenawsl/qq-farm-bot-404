@@ -1,5 +1,12 @@
 # 微信连接适配与掉线诊断
 
+## 2026-12-19 应用宝回调诊断改进
+
+- `callback-probe.ts` 把失败回调的 `bizCode` 带回 `ProbeOutcome`，`appstore.ts` / `gameassist.ts` 在抛 `ChannelExchangeError` 时透传，`-107` 不再被吞成笼统的「HTTP 403」。
+- `device-identity.ts` 增加 `source`（`generated` / `imported`）、`hasImportedDeviceIdentity()` 与按 mtime 失效缓存；导入工具写入 `imported`；`-107` 提示区分未导入、随机占位与导入后仍被拒。
+- 应用宝 subscribe WebSocket 收到 PONG 后保持连接（握手带设备 Cookie / UA / Origin），会话结束、confirm 成功或建码失败时通过 `OAuthSpec.cleanup` 关闭；`createQrSession` 把渠道激活错误转成中文提示。
+- 12/18 18:59 与 12/19 10:26 的真实扫码日志确认：真实设备身份 + 扫码前 guid 注册后 `pcyyb_oauth` 返回 302 并成功取得 `openid` / `accesstoken`；`wx-credentials.json` 保存了 `provider: appstore` 凭据。
+
 ## 2026-12-15 应用宝 / 手游助手回调 403 `-107`：设备身份改为本机导入
 
 上一版把 403 归因为“缺 guid 激活”，但实测随机 guid + 订阅网关注册仍会 `403 / -107 RC_NO_AUTH_ERR`。抓包复核后确认真正的前置条件：回调必须携带官方客户端在 `qrconnect` 之前就存在的整套 `qq.com` 设备 Cookie（`guid` / `yybClient-id` / `qimei36` / `_qimei_*` / `nutty_uuid` / `pgv_pvid` 等），且应用宝的 OAuth `state` 必须等于该 Cookie 的 `guid`。

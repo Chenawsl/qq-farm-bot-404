@@ -11,7 +11,7 @@ import {
 } from './credentials';
 import type { ChannelCredential, ExchangeContext, OAuthSpec, RefreshContext, ScanChannel } from './types';
 import { ChannelExchangeError, loginBufferHostAppId } from './types';
-import { wsPing } from './ws';
+import { wsPing, wsPingKeepAlive } from './ws';
 import { probeCallback } from './callback-probe';
 import { getAppstoreDeviceCookies, getDeviceGuid } from './device-identity';
 
@@ -54,9 +54,21 @@ export function newAppStoreGuid(): string {
  * （负载 {"guid":"<guid>","type":2}），收到 PONG 才算激活。
  * 未注册的 guid 在 OAuth 回调会被网关直接拒绝（403 / -107）。
  */
-export async function registerAppStoreGuid(guid: string, timeoutMs = GUID_REGISTER_TIMEOUT_MS): Promise<void> {
+export interface GuidRegistrationOptions {
+    /** true 时收到 PONG 后保留连接，直到调用方 close；官方客户端在整个扫码期间保持该连接。 */
+    keepAlive?: boolean;
+    /** 追加到 WebSocket 握手的请求头（设备 Cookie / UA / Origin）。 */
+    headers?: Record<string, string>;
+}
+
+export async function registerAppStoreGuid(
+    guid: string,
+    timeoutMs = GUID_REGISTER_TIMEOUT_MS,
+    options: GuidRegistrationOptions = {},
+): Promise<{ close: () => void } | void> {
     const payload = JSON.stringify({ guid, type: 2 });
     try {
+        if (options.keepAlive) return await wsPingKeepAlive(SUBSCRIBE_URL, payload, timeoutMs, options.headers);
         await wsPing(SUBSCRIBE_URL, payload, timeoutMs);
     } catch (error: any) {
         // 归一成可归类文案；service 层会把「未收到 PONG」转成可操作的中文提示。
@@ -68,8 +80,10 @@ export async function registerAppStoreGuid(guid: string, timeoutMs = GUID_REGIST
 }
 
 /** 可注入的 guid 注册入口：运行时走真实 WebSocket，测试里替换成桩。 */
-export const guidRegistrar: { current: (guid: string, timeoutMs?: number) => Promise<void> } = {
-    current: (guid, timeoutMs) => registerAppStoreGuid(guid, timeoutMs),
+export const guidRegistrar: {
+    current: (guid: string, timeoutMs?: number, options?: GuidRegistrationOptions) => Promise<{ close: () => void } | void>;
+} = {
+    current: (guid, timeoutMs, options) => registerAppStoreGuid(guid, timeoutMs, options),
 };
 
 export function buildOAuthUrl(appId: string, redirectUri: string, state: string, extra: Record<string, string> = {}): OAuthSpec {
@@ -207,6 +221,16 @@ export const appstoreChannel: ScanChannel = {
     async buildOAuth(): Promise<OAuthSpec> {
         // state 用本机设备 guid：与 qq.com Cookie 里的 guid 同源，必须一致。
         const guid = getDeviceGuid();
+        const cookies = getAppstoreDeviceCookies();
+        // 扫码前先经 subscribe 网关激活 guid 并保持连接：未激活或已断开的 guid 在 OAuth 回调会被网关拒绝（403 / -107）。
+        const subscription = await guidRegistrar.current(guid, undefined, {
+            keepAlive: true,
+            headers: {
+                'User-Agent': YYB_CLIENT_UA,
+                'Origin': YYB_QR_REFERER.replace(/\/$/, ''),
+                'Cookie': Object.entries(cookies).map(([name, value]) => `${name}=${value}`).join('; '),
+            },
+        });
         const params = new URLSearchParams({
             appid: APPSTORE_APP_ID,
             fast_login: '1',
@@ -225,7 +249,10 @@ export const appstoreChannel: ScanChannel = {
                 'Referer': YYB_QR_REFERER,
                 'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7',
             },
-            cookies: getAppstoreDeviceCookies(),
+            cookies,
+            cleanup: () => {
+                if (subscription && typeof subscription.close === 'function') subscription.close();
+            },
         };
     },
 
@@ -287,7 +314,7 @@ export const appstoreChannel: ScanChannel = {
             ctx.jar,
         );
         if (!outcome.ok || !outcome.value) {
-            throw new ChannelExchangeError('appstore', 'oauth_callback', `HTTP ${outcome.status}`);
+            throw new ChannelExchangeError('appstore', 'oauth_callback', `HTTP ${outcome.status}`, outcome.bizCode ?? null);
         }
         const { openid, accessToken, refreshToken, loginType, expiresIn } = outcome.value;
         const { loginBuffer, hostAppId } = await requestLoginBuffer({ openid, accessToken, refreshToken }, timeout);

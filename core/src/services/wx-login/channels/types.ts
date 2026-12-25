@@ -55,6 +55,8 @@ export interface OAuthSpec {
     headers?: Record<string, string>;
     /** 官方客户端 qq.com 设备身份 Cookie：qrconnect、轮询与 OAuth 回调都必须携带。 */
     cookies?: Record<string, string>;
+    /** 会话结束时释放的资源（如应用宝 subscribe 长连接）。 */
+    cleanup?: () => void;
 }
 
 /**

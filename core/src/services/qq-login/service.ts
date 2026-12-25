@@ -70,7 +70,9 @@ function normalizeTask(raw: any): QqLoginTask {
     const expiresAt = Number(task.expiresAt);
     if (!taskId)
         throw new Error('NapCat 返回的登录任务无效');
-    if (!qrImage)
+    // 常驻登录（已登录 QQ）时 qq-miniapp-auth 直接返回 confirmed、不带新二维码；
+    // 只有等待扫码的任务才要求二维码，否则自动换码会被误判失败。
+    if (!qrImage && status !== 'confirmed')
         throw new Error('NapCat 未返回登录二维码');
     return {
         taskId,

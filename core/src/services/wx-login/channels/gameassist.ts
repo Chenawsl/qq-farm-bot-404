@@ -209,7 +209,7 @@ export const gameassistChannel: ScanChannel = {
             ctx.jar,
         );
         if (!outcome.ok || !outcome.value) {
-            throw new ChannelExchangeError('gameassist', 'oauth_callback', `HTTP ${outcome.status}`);
+            throw new ChannelExchangeError('gameassist', 'oauth_callback', `HTTP ${outcome.status}`, outcome.bizCode ?? null);
         }
         const credential = outcome.value;
         const { loginBuffer, hostAppId } = await requestLoginBuffer(

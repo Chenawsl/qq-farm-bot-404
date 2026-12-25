@@ -168,6 +168,7 @@ function main() {
         gameassistClientId: found.gameassistClientId || base.gameassistClientId || '',
         nuttyUuid: found.nuttyUuid || base.nuttyUuid || '',
         pgvPvid: found.pgvPvid || base.pgvPvid || '',
+        source: 'imported',
     };
 
     const missing = [];

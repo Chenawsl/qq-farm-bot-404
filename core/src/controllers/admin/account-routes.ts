@@ -16,6 +16,7 @@ const { bindWxCredentialFromCode, peekWxCredentialOpenid } = require('../../serv
 const { DEFAULT_WX_KICKOUT_RELOGIN } = require('../../services/wx-login/reconnect-config');
 const { readLedger } = require('../../services/currency-ledger');
 const { readFarmLedger, readRanchLedger } = require('../../services/operation-ledger');
+const { appendAccountLabel, formatAccountLabel } = require('../../runtime/relogin-reminder');
 
 const {
     getAccId,
@@ -422,14 +423,21 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
             // 时间按系统配置时区输出（默认 Asia/Shanghai）；toISOString 是 UTC，
             // 在 UTC+8 环境下会让用户看到早 8 小时的时间。
             const ts = formatSystemDateTime24();
+            const accounts = typeof ctx.provider.getAccounts === 'function' ? (ctx.provider.getAccounts() || []) : [];
+            const sampleAccount = body.accountId
+                ? accounts.find((acc: any) => String(acc.id) === String(body.accountId))
+                : accounts[0];
+            const sampleName = String(body.accountName || sampleAccount?.name || '').trim();
+            const sampleId = String(body.accountId || sampleAccount?.id || '').trim();
+            const sampleLabel = formatAccountLabel(sampleName, sampleId);
             const { sendPushooMessage, isPushResultSuccess } = require('../../services/push');
             const ret = await sendPushooMessage({
                 channel,
                 endpoint,
                 token,
                 secret,
-                title: `${titleBase}（测试）`,
-                content: `${msgBase}\n\n这是一条下线提醒测试消息。\n时间: ${ts}`,
+                title: sampleName ? `${titleBase} ${sampleName}（测试）` : `${titleBase}（测试）`,
+                content: appendAccountLabel(`${msgBase}\n\n这是一条下线提醒测试消息。\n时间: ${ts}`, sampleName, sampleId),
             });
 
             if (!ret || typeof ret !== 'object') {
