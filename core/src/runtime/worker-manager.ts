@@ -1,5 +1,6 @@
 export {};
 const { createScheduler } = require('../services/scheduler');
+const { pruneLogsByModule } = require('./log-buffer');
 
 const DEFAULT_API_CALL_TIMEOUT_MS = 10000;
 // 好友现场天气需要逐个 Enter/Leave，单批最多 5 位好友；
@@ -362,9 +363,9 @@ function createWorkerManager(options: WorkerManagerOptions) {
             };
             logEntry._searchText = `${logEntry.msg || ''} ${logEntry.tag || ''} ${JSON.stringify(logEntry.meta || {})}`.toLowerCase();
             worker.logs.push(logEntry);
-            if (worker.logs.length > 1000) worker.logs.shift();
+            pruneLogsByModule(worker.logs);
             globalLogs.push(logEntry);
-            if (globalLogs.length > 1000) globalLogs.shift();
+            pruneLogsByModule(globalLogs);
             if (typeof onWorkerLog === 'function') {
                 onWorkerLog(logEntry, accountId, worker.name);
             }

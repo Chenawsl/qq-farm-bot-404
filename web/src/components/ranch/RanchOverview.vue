@@ -28,13 +28,13 @@ const statusStore = useStatusStore()
 
 const { currentAccountId, currentAccount } = storeToRefs(accountStore)
 const { state, loading, loaded, error } = storeToRefs(ranchStore)
-const { logs: statusLogs } = storeToRefs(statusStore)
+const { logs: statusLogs, status, statusAccountId } = storeToRefs(statusStore)
 
 /** 后端 snapshot 的 currencies 固定为 [1007 金券, 1002 点券, 1005 金豆豆, 1008 松果, 7002 便便]。 */
 const ASSET_ITEM_IDS = [1007, 1002, 1005, 1008]
 const GRASS_ITEM_ID = 7001
 const MANURE_ITEM_ID = 7002
-const LOG_LIMIT = 30
+const LOG_LIMIT = 200
 
 const unlocked = computed(() => state.value?.unlocked === true)
 const resources = computed(() => state.value?.resources || [])
@@ -130,7 +130,7 @@ const hasTodo = computed(() => todo.value.harvest + todo.value.produce + todo.va
  * 只按 module 过滤会漏掉任务领取和每日分享这几条，因此两者取并集。
  */
 function isRanchLog(log: RuntimeLogEntry) {
-  return log.module === 'ranch' || log.event.startsWith('ranch_')
+  return log.module === 'ranch' || String(log.event || '').startsWith('ranch_')
 }
 
 /** 牧场自动化写运行日志时带 result 位，这里直接折成徽标，模板不再重复算三次。 */
@@ -145,15 +145,118 @@ function logBadge(log: RuntimeLogEntry) {
   return null
 }
 
+const fetchedRanchLogs = ref<RuntimeLogEntry[]>([])
+
 const ranchLogs = computed(() => {
-  return (statusLogs.value || [])
-    .map((log: any) => normalizeRuntimeLog(log))
-    .filter(isRanchLog)
+  const merged = new Map<string, RuntimeLogEntry>()
+  for (const log of [...fetchedRanchLogs.value, ...(statusLogs.value || []).map((item: any) => normalizeRuntimeLog(item))]) {
+    if (isRanchLog(log))
+      merged.set(log.id, log)
+  }
+  return [...merged.values()]
+    .sort((a, b) => a.ts - b.ts)
     .slice(-LOG_LIMIT)
     .map(log => ({ log, badge: logBadge(log) }))
 })
 
 const logsLoading = ref(false)
+
+/**
+ * 下次巡查倒计时。
+ * 后端 status.nextChecks 分别下发牧场总巡查和好友巡查的剩余秒数（-1 表示无排期；
+ * ranchFriendQuotaResetAt 为好友互动次数耗尽后的次日重置时间，用于区分「次数已用完」与「已关闭」；
+ * 账号未运行或 status 尚未同步时字段缺失，显示 --:--:--，不能当成「检查中」），
+ * 这里只做本地每秒递减，不额外请求 /api/ranch（读快照需要临时切场景）；
+ * 后端每次推送 status 都会重新对齐剩余秒数。
+ */
+const ranchCheckCountdown = ref('--:--:--')
+const ranchFriendCountdown = ref('--:--:--')
+const ranchFriendCountdownHint = ref('好友牧场独立巡查下次检查倒计时')
+const ranchFriendQuotaExhausted = ref(false)
+let ranchRemainSec: number | null = null
+let ranchFriendRemainSec: number | null = null
+let ranchFriendQuotaResetAt = 0
+let lastRanchStatusAtMs = 0
+let ranchCountdownTimer: ReturnType<typeof window.setInterval> | null = null
+
+function formatCheckDuration(seconds: number) {
+  if (seconds <= 0)
+    return '00:00:00'
+  const days = Math.floor(seconds / 86400)
+  const hours = Math.floor((seconds % 86400) / 3600)
+  const minutes = Math.floor((seconds % 3600) / 60)
+  const remainSeconds = Math.floor(seconds % 60)
+  const pad = (value: number) => value.toString().padStart(2, '0')
+  return days > 0
+    ? `${days}天 ${pad(hours)}:${pad(minutes)}:${pad(remainSeconds)}`
+    : `${pad(hours)}:${pad(minutes)}:${pad(remainSeconds)}`
+}
+
+function parseCheckRemain(raw: unknown): number | null {
+  if (raw === undefined || raw === null)
+    return null
+  const value = Number(raw)
+  return Number.isFinite(value) ? Math.max(-1, Math.ceil(value)) : null
+}
+
+function parseQuotaResetAt(raw: unknown): number {
+  const value = Number(raw)
+  return Number.isFinite(value) && value > 0 ? value : 0
+}
+
+function formatQuotaResetLabel(ms: number) {
+  const beijing = new Date(ms + 8 * 3600_000)
+  const pad = (value: number) => value.toString().padStart(2, '0')
+  return `${beijing.getUTCFullYear()}-${pad(beijing.getUTCMonth() + 1)}-${pad(beijing.getUTCDate())} 00:00（北京时间）`
+}
+
+function formatCheckCountdown(remain: number | null, quotaResetAt = 0) {
+  if (remain === null)
+    return '--:--:--'
+  if (remain < 0)
+    return quotaResetAt > Date.now() ? '次数已用完 · 明日重置' : '已关闭'
+  if (remain > 0)
+    return formatCheckDuration(remain)
+  // 后端明确下发 0 才算正在检查；status 停更超过 30 秒后不再一直显示「检查中...」。
+  return Date.now() - lastRanchStatusAtMs < 30_000 ? '检查中...' : '--:--:--'
+}
+
+function updateRanchCountdowns() {
+  if (!currentAccountId.value || statusAccountId.value !== currentAccountId.value) {
+    ranchCheckCountdown.value = '--:--:--'
+    ranchFriendCountdown.value = '--:--:--'
+    ranchFriendCountdownHint.value = '好友牧场独立巡查下次检查倒计时'
+    ranchFriendQuotaExhausted.value = false
+    return
+  }
+  ranchCheckCountdown.value = formatCheckCountdown(ranchRemainSec)
+  ranchFriendCountdown.value = formatCheckCountdown(ranchFriendRemainSec, ranchFriendQuotaResetAt)
+  ranchFriendQuotaExhausted.value = ranchFriendRemainSec !== null && ranchFriendRemainSec < 0
+    && ranchFriendQuotaResetAt > Date.now()
+  ranchFriendCountdownHint.value = ranchFriendQuotaExhausted.value
+    ? `好友互动次数已达今日上限，${formatQuotaResetLabel(ranchFriendQuotaResetAt)} 重置后恢复巡查`
+    : '好友牧场独立巡查下次检查倒计时'
+  if (ranchRemainSec !== null && ranchRemainSec > 0)
+    ranchRemainSec--
+  if (ranchFriendRemainSec !== null && ranchFriendRemainSec > 0)
+    ranchFriendRemainSec--
+}
+
+watch([status, currentAccountId, statusAccountId], () => {
+  const nextChecks = statusAccountId.value === currentAccountId.value ? status.value?.nextChecks : null
+  if (!nextChecks) {
+    ranchRemainSec = null
+    ranchFriendRemainSec = null
+    ranchFriendQuotaResetAt = 0
+    updateRanchCountdowns()
+    return
+  }
+  lastRanchStatusAtMs = Date.now()
+  ranchRemainSec = parseCheckRemain(nextChecks.ranchRemainSec)
+  ranchFriendRemainSec = parseCheckRemain(nextChecks.ranchFriendRemainSec)
+  ranchFriendQuotaResetAt = parseQuotaResetAt(nextChecks.ranchFriendQuotaResetAt)
+  updateRanchCountdowns()
+}, { deep: true, immediate: true })
 
 function refresh() {
   if (!currentAccountId.value || loading.value)
@@ -168,7 +271,7 @@ async function loadLogs() {
     return
   logsLoading.value = true
   try {
-    await statusStore.fetchLogs(currentAccountId.value, { limit: 200 })
+    fetchedRanchLogs.value = await statusStore.fetchModuleLogs(currentAccountId.value, 'ranch', 500)
   }
   finally {
     logsLoading.value = false
@@ -212,10 +315,11 @@ function grassFillPercent(facility: RanchFacility) {
 }
 
 function formatLogTime(log: RuntimeLogEntry) {
-  if (!log.time)
+  const time = String(log?.time || '')
+  if (!time)
     return ''
-  const parts = log.time.split(' ')
-  return parts.length > 1 ? parts[1] : log.time
+  const parts = time.split(' ')
+  return parts.length > 1 ? parts[1] : time
 }
 
 function logRowClass(log: RuntimeLogEntry) {
@@ -231,15 +335,20 @@ watch(currentAccountId, (newId, oldId) => {
   if (oldId === undefined || newId === oldId)
     return
   ranchStore.clearRanchData()
+  fetchedRanchLogs.value = []
   refreshAll()
 })
 
 onMounted(() => {
   refreshAll()
+  updateRanchCountdowns()
+  ranchCountdownTimer = window.setInterval(updateRanchCountdowns, 1000)
   document.addEventListener('visibilitychange', onVisibilityChange)
 })
 
 onBeforeUnmount(() => {
+  if (ranchCountdownTimer !== null)
+    window.clearInterval(ranchCountdownTimer)
   document.removeEventListener('visibilitychange', onVisibilityChange)
 })
 </script>
@@ -301,6 +410,14 @@ onBeforeUnmount(() => {
           <span class="flex items-center gap-1 rounded bg-gray-100 px-2 py-1 text-gray-600 dark:bg-gray-800 dark:text-gray-300">
             <div class="i-carbon-store" />
             栏舍 {{ animalTotals.count }} / {{ animalTotals.capacity }}
+          </span>
+          <span class="flex items-center gap-1 rounded bg-sky-50 px-2 py-1 tabular-nums text-sky-700 dark:bg-sky-950/40 dark:text-sky-300" title="牧场总巡查下次检查倒计时">
+            <div class="i-carbon-time" />
+            总巡查 {{ ranchCheckCountdown }}
+          </span>
+          <span class="flex items-center gap-1 rounded px-2 py-1 tabular-nums" :class="ranchFriendQuotaExhausted ? 'bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300' : 'bg-violet-50 text-violet-700 dark:bg-violet-950/40 dark:text-violet-300'" :title="ranchFriendCountdownHint">
+            <div class="i-carbon-user-multiple" />
+            好友巡查 {{ ranchFriendCountdown }}
           </span>
           <span v-if="pendingOperations.length" class="flex items-center gap-1 rounded bg-amber-100 px-2 py-1 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">
             <div class="i-carbon-warning-alt" />

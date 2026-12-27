@@ -5,6 +5,7 @@ import { io } from 'socket.io-client'
 import { computed, ref } from 'vue'
 import api from '@/api'
 import { useAccountStore } from '@/stores/account'
+import { normalizeRuntimeLog, pruneRuntimeLogsByModule } from '@/utils/runtime-log'
 
 // Define interfaces for better type checking
 interface DailyGift {
@@ -112,8 +113,7 @@ export const useStatusStore = defineStore('status', () => {
     if (logs.value.some(item => getLogIdentity(item, 'runtime') === getLogIdentity(next, 'runtime')))
       return
     logs.value.push(next)
-    if (logs.value.length > 1000)
-      logs.value = logs.value.slice(-1000)
+    logs.value = pruneRuntimeLogsByModule(logs.value)
   }
 
   function pushRealtimeAccountLog(entry: any) {
@@ -319,6 +319,27 @@ export const useStatusStore = defineStore('status', () => {
     }
   }
 
+  /** 按模块单独拉取日志，避免牧场日志被农场/活动日志挤掉（面板只看最近 200 条混合日志会漏掉旧牧场记录）。 */
+  async function fetchModuleLogs(accountId: string, module: string, limit = 500) {
+    if (!accountId || !module)
+      return []
+    try {
+      const { data } = await api.get('/api/logs', {
+        headers: { 'x-account-id': accountId },
+        params: { limit, module },
+      })
+      if (data?.ok && isCurrentAccount(accountId) && Array.isArray(data.data)) {
+        return uniqueLogs(data.data
+          .map((item: any) => normalizeRuntimeLog(item))
+          .filter((item: any) => !shouldHideLogEntryInFrontend(item)), 'runtime')
+      }
+    }
+    catch (e: any) {
+      console.error(e)
+    }
+    return []
+  }
+
   async function fetchDailyGifts(accountId: string) {
     if (!accountId)
       return
@@ -381,6 +402,7 @@ export const useStatusStore = defineStore('status', () => {
     clearAccountScopedData,
     fetchStatus,
     fetchLogs,
+    fetchModuleLogs,
     fetchAccountLogs,
     fetchDailyGifts,
     setRealtimeLogsEnabled,

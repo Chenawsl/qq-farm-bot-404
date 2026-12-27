@@ -1323,11 +1323,21 @@ function syncStatus(force: boolean = false): void {
     const friendOff = auto.friend === false;
     const helpOff = friendOff || auto.friend_help === false;
     const stealOff = friendOff || auto.friend_steal === false;
+    // 牧场总巡查与好友巡查是两条独立节奏；-1 表示没有开启的巡查排期，前端据此显示「已关闭」。
+    const ranchRoutine = ranchAutomation.getRoutineState();
+    const ranchOwnNext = Number(ranchRoutine.ownNextCheckAt);
+    const ranchFriendNext = Number(ranchRoutine.friendNextCheckAt);
+    const ranchFriendQuotaReset = Number(ranchRoutine.friendQuotaResetAt);
+    const ranchRemainSec = Number.isFinite(ranchOwnNext) ? Math.max(0, Math.ceil((ranchOwnNext - nowMs) / 1000)) : -1;
+    const ranchFriendRemainSec = Number.isFinite(ranchFriendNext) ? Math.max(0, Math.ceil((ranchFriendNext - nowMs) / 1000)) : -1;
     fullStats.nextChecks = {
         farmRemainSec,
         helpRemainSec: helpOff ? -1 : friendRemainSec,
         stealRemainSec: stealOff ? -1 : friendRemainSec,
         friendRemainSec,
+        ranchRemainSec,
+        ranchFriendRemainSec,
+        ranchFriendQuotaResetAt: Number.isFinite(ranchFriendQuotaReset) && ranchFriendQuotaReset > nowMs ? ranchFriendQuotaReset : 0,
         farmQuiet,
         friendQuiet,
         helpQuiet: helpOff ? false : friendQuiet,

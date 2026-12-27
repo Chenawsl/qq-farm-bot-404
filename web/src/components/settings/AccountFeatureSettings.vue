@@ -101,6 +101,13 @@ const ranchCheckMinutes = computed(() => {
   const minutes = Number(automation.value.automation.ranch_check_minutes)
   return Number.isInteger(minutes) ? minutes : RANCH_AUTOMATION_DEFAULTS.ranch_check_minutes
 })
+const ranchFriendCheckRange = computed(() => {
+  const rawMin = Number(automation.value.automation.ranch_friend_check_min_minutes)
+  const rawMax = Number(automation.value.automation.ranch_friend_check_max_minutes)
+  const min = Number.isInteger(rawMin) ? rawMin : RANCH_AUTOMATION_DEFAULTS.ranch_friend_check_min_minutes
+  const max = Number.isInteger(rawMax) ? rawMax : RANCH_AUTOMATION_DEFAULTS.ranch_friend_check_max_minutes
+  return min <= max ? [min, max] : [max, min]
+})
 const ranchNeedsPreferred = computed(() => ranchUsesPreferredAnimal(
   automation.value.automation.ranch_strategy,
   automation.value.automation.ranch_bag_fallback,
@@ -248,6 +255,7 @@ function summaryTags(key: ModuleKey) {
       `好友牧场${automation.value.automation.ranch_friend_enabled === true ? '开' : '关'}`,
       `每日奖励${automation.value.automation.ranch_reward_enabled === true ? '开' : '关'}`,
       `巡查间隔 ${ranchCheckMinutes.value} 分钟`,
+      `好友巡查 ${ranchFriendCheckRange.value[0]}–${ranchFriendCheckRange.value[1]} 分钟`,
     ]
   }
   return [
@@ -950,6 +958,33 @@ watch(() => props.currentAccountId, loadQixiFriends)
                 </div>
                 <p class="text-xs text-gray-500 dark:text-gray-400">
                   巡查间隔只接受 1–60 的整数分钟，动物成熟或设施升级更早完成时后台会提前唤醒。牧草阈值只接受 1–100 的整数百分比，需先开启「自动补充牧草」。
+                </p>
+              </section>
+
+              <section class="border border-gray-100 rounded-lg bg-gray-50/70 p-4 space-y-3 dark:border-gray-700 dark:bg-gray-900/25">
+                <div class="text-sm text-gray-700 font-medium dark:text-gray-300">
+                  好友牧场巡查节奏
+                </div>
+                <div class="grid gap-3 sm:grid-cols-2">
+                  <BaseInput
+                    v-model.number="automation.automation.ranch_friend_check_min_minutes"
+                    label="好友巡查间隔最小值（分钟）"
+                    type="number"
+                    :min="RANCH_AUTOMATION_LIMITS.friendCheckMinutes.min"
+                    :max="RANCH_AUTOMATION_LIMITS.friendCheckMinutes.max"
+                    :disabled="!automation.automation.ranch_friend_enabled"
+                  />
+                  <BaseInput
+                    v-model.number="automation.automation.ranch_friend_check_max_minutes"
+                    label="好友巡查间隔最大值（分钟）"
+                    type="number"
+                    :min="RANCH_AUTOMATION_LIMITS.friendCheckMinutes.min"
+                    :max="RANCH_AUTOMATION_LIMITS.friendCheckMinutes.max"
+                    :disabled="!automation.automation.ranch_friend_enabled"
+                  />
+                </div>
+                <p class="text-xs text-gray-500 dark:text-gray-400">
+                   好友牧场不跟随牧场总巡查间隔，每次好友巡查结束后在最小值与最大值之间重新随机取值（1–1440 的整数分钟，最长 24 小时，最小值大于最大值时自动交换）。需先开启「好友牧场」总开关。
                 </p>
               </section>
 

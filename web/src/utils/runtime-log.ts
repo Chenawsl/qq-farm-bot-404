@@ -68,6 +68,37 @@ export function runtimeLogModule(log: RuntimeLogEntry): string {
   return log.module || LOG_TAG_MODULE[log.tag] || ''
 }
 
+/** 前端实时日志每个模块保留的最大条数，与后端 core/src/runtime/log-buffer.ts 一致。 */
+export const RUNTIME_LOG_MODULE_LIMIT = 500
+
+/** 按模块分桶裁剪实时日志，避免高频模块把低频模块（如牧场）挤出缓冲区。 */
+export function pruneRuntimeLogsByModule(list: any[], limit = RUNTIME_LOG_MODULE_LIMIT): any[] {
+  if (list.length <= limit)
+    return list
+  const keyOf = (entry: any) => String(entry?.meta?.module || entry?.module || '').trim().toLowerCase()
+    || LOG_TAG_MODULE[String(entry?.tag || '')]
+    || String(entry?.tag || '')
+    || 'system'
+  const counts = new Map<string, number>()
+  for (const entry of list) {
+    const key = keyOf(entry)
+    counts.set(key, (counts.get(key) || 0) + 1)
+  }
+  if ([...counts.values()].every(count => count <= limit))
+    return list
+  const kept: any[] = []
+  const seen = new Map<string, number>()
+  for (let i = list.length - 1; i >= 0; i--) {
+    const key = keyOf(list[i])
+    const count = (seen.get(key) || 0) + 1
+    if (count > limit)
+      continue
+    seen.set(key, count)
+    kept.push(list[i])
+  }
+  return kept.reverse()
+}
+
 /** 一级模块对应的子模块选项；农场/牧场下好友与仓库降为子模块。 */
 export const LOG_SUBMODULES: Record<string, { label: string, value: string }[]> = {
   farm: [

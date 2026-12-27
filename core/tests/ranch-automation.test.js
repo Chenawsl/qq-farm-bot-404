@@ -1,7 +1,20 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { RANCH_AUTOMATION_DEFAULTS, RANCH_FEED_STAGES, RANCH_FRIEND_ACTION_KEYS, RANCH_NEAR_HARVEST_MS, RANCH_SWITCH_KEYS, RANCH_ANIMAL_OPTIONS, RANCH_STRATEGIES, RANCH_FALLBACK_STRATEGIES, normalizeRanchSetting } = require('../dist/config/ranch-automation');
+const { RANCH_AUTOMATION_DEFAULTS, RANCH_FEED_STAGES, RANCH_FRIEND_ACTION_KEYS, RANCH_NEAR_HARVEST_MS, RANCH_SWITCH_KEYS, RANCH_ANIMAL_OPTIONS, RANCH_STRATEGIES, RANCH_FALLBACK_STRATEGIES, normalizeRanchSetting, normalizeRanchFriendCheckRange } = require('../dist/config/ranch-automation');
+
+// 好友巡查结束后会按随机间隔排下一次；连续模拟多轮巡查的用例需要显式推进时钟。
+async function withClockOffset(ms, fn) {
+    const realNow = Date.now;
+    Date.now = () => realNow() + ms;
+    try { return await fn(); } finally { Date.now = realNow; }
+}
+
+// 重启后好友巡查会先随机排一个未来倒计时；用例需显式跨过该倒计时再断言首次巡查。
+async function withFriendCheckDue(level, fn, extraMs = 0) {
+    level.getRoutineState();
+    return withClockOffset(86_400_000 + extraMs, fn);
+}
 
 // 桩件只覆盖 automation 模块在 require 期绑定的依赖，全部使用固定数据，不连服务端。
 function loadAutomation({ automation = {}, unlocked = true, taskState = { doneToday: true, nextCheckAt: 0 }, shareState = { doneToday: true, nextCheckAt: 0 }, goods = {}, raw = { cells: { facilities: [] } }, prepareAction = async () => ({ skipped: true }), operate = async () => ({ status: 'skipped' }), stateDeps = {}, friendDeps = {}, cubs = null, giantBook = async () => [], logs = [] } = {}) {
@@ -144,6 +157,20 @@ test('牧场设置只接受已登记开关与范围内的取值', () => {
     assert.throws(() => normalizeRanchSetting('ranch_giant_book_fallback', 'bag_priority'), /养殖策略/);
     for (const value of [0, 1.5, 61, 'x']) assert.throws(() => normalizeRanchSetting('ranch_check_minutes', value), /巡查间隔/);
     assert.equal(normalizeRanchSetting('ranch_check_minutes', 7), 7);
+    // 好友牧场独立巡查间隔：1–1440 整数分钟（最长 24 小时），与总巡查间隔各自校验。
+    for (const key of ['ranch_friend_check_min_minutes', 'ranch_friend_check_max_minutes']) {
+        for (const value of [0, 1.5, 1441, 'x']) assert.throws(() => normalizeRanchSetting(key, value), /好友牧场巡查间隔/);
+        assert.equal(normalizeRanchSetting(key, 1), 1);
+        assert.equal(normalizeRanchSetting(key, 1440), 1440);
+    }
+    assert.equal(RANCH_AUTOMATION_DEFAULTS.ranch_friend_check_min_minutes, 3);
+    assert.equal(RANCH_AUTOMATION_DEFAULTS.ranch_friend_check_max_minutes, 10);
+    const swapped = { ranch_friend_check_min_minutes: 12, ranch_friend_check_max_minutes: 4 };
+    normalizeRanchFriendCheckRange(swapped);
+    assert.deepEqual(swapped, { ranch_friend_check_min_minutes: 4, ranch_friend_check_max_minutes: 12 }, '最小大于最大时自动交换');
+    const invalid = { ranch_friend_check_min_minutes: 0, ranch_friend_check_max_minutes: 1441 };
+    normalizeRanchFriendCheckRange(invalid);
+    assert.deepEqual(invalid, { ranch_friend_check_min_minutes: 3, ranch_friend_check_max_minutes: 10 }, '越界值回退默认值');
     // 牧草补满阈值：1–100 的整数百分比，越界或非整数都要拒绝。
     for (const value of [0, 1.5, 101, 'x']) assert.throws(() => normalizeRanchSetting('ranch_grass_threshold_percent', value), /阈值/);
     assert.equal(normalizeRanchSetting('ranch_grass_threshold_percent', 20), 20);
@@ -574,8 +601,8 @@ test('好友牧场总开关关闭时不排巡查、不拜访，重新开启后�
     assert.deepEqual(visits, [], '总开关关闭时不得进入好友牧场');
 
     automation.ranch_friend_enabled = true;
-    assert.equal(level.getRoutineState().doneToday, false, '重新打开总开关后保留的子动作应恢复排程');
-    await level.run({ farmDeadline: () => Infinity, canContinue: () => true });
+    assert.ok(level.getRoutineState().friendNextCheckAt < Infinity, '重新打开总开关后保留的子动作应恢复排程');
+    await withFriendCheckDue(level, () => level.run({ farmDeadline: () => Infinity, canContinue: () => true }));
     assert.deepEqual(visits, [1], '重新打开总开关后应按保留的子动作拜访好友');
 });
 
@@ -622,14 +649,14 @@ test('牧场好友阶段按场景独立同步名单，并过滤黑名单', async
                 onVisit: gid => visits.push(gid),
             },
         });
-        await level.run({ farmDeadline: () => Infinity, canContinue: () => true });
+        await withFriendCheckDue(level, () => level.run({ farmDeadline: () => Infinity, canContinue: () => true }));
         return { rosterCalls, visits };
     };
 
     const roster = [{ gid: 1, name: 'A' }, { gid: 2, name: 'B' }];
     const hit = await runWith(roster);
     assert.equal(hit.rosterCalls.length, 1, '牧场名单按场景同步一次');
-    assert.deepEqual(hit.visits, [1, 2], '按牧场名单顺序拜访，每轮最多三位');
+    assert.deepEqual(hit.visits, [1, 2], '按牧场名单顺序拜访全部符合要求的好友');
 
     // 黑名单里的好友不得拜访。
     const filtered = await runWith(roster, [1]);
@@ -650,7 +677,7 @@ test('拜访被判定不是好友时请求主进程拉黑，其他网关错误�
                 onPostToMaster: payload => blacklistRequests.push(payload),
             },
         });
-        await level.run({ farmDeadline: () => Infinity, canContinue: () => true });
+        await withFriendCheckDue(level, () => level.run({ farmDeadline: () => Infinity, canContinue: () => true }));
         return { blacklistRequests, logs };
     };
 
@@ -686,7 +713,7 @@ test('每日抚摸按好友牧场等级从高到低安排，同等级或未下�
     // 名单本身按昵称排序（后端 friend-roster 的顺序），这里故意打乱等级：
     // 拜访顺序应只看牧场等级；等级相同或缺失（旧数据/回包没带 field 25）时保持原名单顺序。
     const level = loadAutomation({
-        automation: { ranch_friend_enabled: true, ranch_stroke: true },
+        automation: { ranch_friend_enabled: true, ranch_stroke: true, ranch_friend_check_min_minutes: 1, ranch_friend_check_max_minutes: 1 },
         friendDeps: {
             roster: () => [
                 { gid: 1, name: 'A', bigFarmLevel: 40 },
@@ -698,12 +725,12 @@ test('每日抚摸按好友牧场等级从高到低安排，同等级或未下�
             onVisit: gid => visits.push(gid),
         },
     });
-    await level.run({ farmDeadline: () => Infinity, canContinue: () => true });
-    assert.deepEqual(visits, [2, 3, 5], '第一轮先摸牧场等级最高的两位（同等级按名单顺序），再顺延到 55 级');
+    await withFriendCheckDue(level, () => level.run({ farmDeadline: () => Infinity, canContinue: () => true }));
+    assert.deepEqual(visits, [2, 3, 5, 1, 4], '按牧场等级从高到低拜访全部好友，同等级或缺失时保持名单顺序');
 
     visits.length = 0;
-    await level.run({ farmDeadline: () => Infinity, canContinue: () => true });
-    assert.deepEqual(visits, [1, 4, 2], '同一天内次数没用完就继续顺延：轮到 40 级、未下发等级的 D，再回到队首');
+    await withFriendCheckDue(level, () => level.run({ farmDeadline: () => Infinity, canContinue: () => true }), 120_000);
+    assert.deepEqual(visits, [2, 3, 5, 1, 4], '同一天内再次巡查仍按等级顺序遍历全部好友');
 });
 
 test('等级最高的好友没有可摸动物时顺着往下，次数被用完就停止', async () => {
@@ -721,7 +748,7 @@ test('等级最高的好友没有可摸动物时顺着往下，次数被用完�
             visit: (_progress, gid) => (gid === 2 ? { times: { stroke: 0 }, results: [], yielded: false } : { times: {}, results: [], yielded: false }),
         },
     });
-    await level.run({ farmDeadline: () => Infinity, canContinue: () => true });
+    await withFriendCheckDue(level, () => level.run({ farmDeadline: () => Infinity, canContinue: () => true }));
     assert.deepEqual(visits, [1, 2], '最高等级好友没有可摸的就进入下一位，次数用完立刻停下，不再进入第三位');
 });
 
@@ -732,7 +759,7 @@ test('抚摸顺序按北京时间每日重置，新一天重新从牧场等级�
     const daySeconds = 86_400;
     let nowSec = daySeconds * 20_000; // 北京时间当日 08:00
     const level = loadAutomation({
-        automation: { ranch_friend_enabled: true, ranch_friend_steal: true },
+        automation: { ranch_friend_enabled: true, ranch_friend_steal: true, ranch_friend_check_min_minutes: 1, ranch_friend_check_max_minutes: 1 },
         friendDeps: {
             nowSec: () => nowSec,
             roster: () => [
@@ -746,19 +773,113 @@ test('抚摸顺序按北京时间每日重置，新一天重新从牧场等级�
         },
     });
     const run = () => level.run({ farmDeadline: () => Infinity, canContinue: () => true });
-    await run();
-    assert.deepEqual(visits, [1, 2, 3], '当天第一轮从最高的 90 级开始，每轮最多拜访三位');
+    await withFriendCheckDue(level, run);
+    assert.deepEqual(visits, [1, 2, 3, 4], '当天第一轮从最高的 90 级开始，拜访全部符合要求的好友');
 
     visits.length = 0;
     nowSec += 3600; // 当天稍后：保持轮询进度，不回到队首
-    await run();
-    assert.deepEqual(visits, [4, 1, 2], '同一游戏日继续轮询，不重新从队首开始');
+    await withFriendCheckDue(level, run, 120_000);
+    assert.deepEqual(visits, [1, 2, 3, 4], '同一游戏日再次巡查仍按等级顺序遍历全部符合要求的好友');
 
     visits.length = 0;
     nowSec = daySeconds * 20_001; // UTC 次日 00:00 = 北京时间 08:00，已跨过游戏日
-    await run();
-    assert.deepEqual(visits, [1, 2, 3], '跨过北京时间零点后重新从牧场等级最高的好友开始');
+    await withClockOffset(86_400_000 + 240_000, () => level.getRoutineState());
+    await withClockOffset(86_400_000 + 301_000, run);
+    assert.deepEqual(visits, [1, 2, 3, 4], '跨过北京时间零点后重新从牧场等级最高的好友开始');
     assert.ok(rosterCalls.length >= 2, '新一天重新同步牧场名单，不复用昨天的缓存');
+});
+
+test('好友牧场独立巡查间隔：不走牧场总巡查间隔，每次巡查结束后在 [min, max] 内重新随机', async () => {
+    const visits = [];
+    const state = loadAutomation({
+        automation: {
+            ranch_harvest: true,
+            ranch_check_minutes: 30,
+            ranch_friend_enabled: true,
+            ranch_friend_steal: true,
+            ranch_friend_check_min_minutes: 2,
+            ranch_friend_check_max_minutes: 4,
+        },
+        friendDeps: { roster: () => [{ gid: 1, name: 'A' }], onVisit: gid => visits.push(gid) },
+    });
+    // 重启后首次好友巡查也要重新随机倒计时，不等待 30 分钟的总巡查间隔。
+    assert.equal(state.getRoutineState().doneToday, false);
+    const initialDelay = state.getRoutineState().friendNextCheckAt - Date.now();
+    assert.ok(initialDelay >= 115_000 && initialDelay <= 240_500, `重启后应重新随机 2–4 分钟倒计时，实际 ${initialDelay}ms`);
+    await withFriendCheckDue(state, async () => {
+        await state.run({ farmDeadline: () => Infinity, canContinue: () => true });
+        assert.deepEqual(visits, [1]);
+        const delay = state.getRoutineState().nextCheckAt - Date.now();
+        assert.ok(delay >= 115_000 && delay <= 240_500, `好友巡查间隔应在 2–4 分钟内，实际 ${delay}ms`);
+    });
+
+    // 总巡查间隔未到时，不再拜访好友；即使手动调用 run() 内也不进入好友阶段。
+    await state.run({ farmDeadline: () => Infinity, canContinue: () => true });
+    assert.deepEqual(visits, [1], '随机间隔未到期时不得因牧场总巡查触发好友拜访');
+
+    // 到期后继续拜访，并重新随机下一次间隔；覆盖多次取值都落在区间内。
+    const observed = [];
+    for (let step = 1; step <= 5; step++) {
+        const offset = 86_400_000 + step * 241_000;
+        await withClockOffset(offset, async () => {
+            await state.run({ farmDeadline: () => Infinity, canContinue: () => true });
+            const wait = state.getRoutineState().nextCheckAt - Date.now();
+            assert.ok(wait >= 115_000 && wait <= 240_500, `第 ${observed.length + 1} 次重掷应落在 2–4 分钟内，实际 ${wait}ms`);
+            observed.push(Math.round(wait / 60_000));
+        });
+    }
+    assert.ok(observed.length >= 5, '每次巡查结束后都重新取值');
+});
+
+test('好友牧场间隔区间倒置时仍按归一化区间随机，旧配置缺少字段时回退默认 3–10 分钟', async () => {
+    const visits = [];
+    const level = loadAutomation({
+        automation: {
+            ranch_friend_enabled: true,
+            ranch_friend_steal: true,
+            ranch_friend_check_min_minutes: 8,
+            ranch_friend_check_max_minutes: 2,
+        },
+        friendDeps: { roster: () => [{ gid: 1, name: 'A' }], onVisit: gid => visits.push(gid) },
+    });
+    await withFriendCheckDue(level, async () => {
+        await level.run({ farmDeadline: () => Infinity, canContinue: () => true });
+        const delay = level.getRoutineState().nextCheckAt - Date.now();
+        assert.ok(delay >= 115_000 && delay <= 480_500, `min>max 应交换成 2–8 分钟，实际 ${delay}ms`);
+    });
+
+    const legacy = loadAutomation({
+        automation: { ranch_friend_enabled: true, ranch_friend_steal: true },
+        friendDeps: { roster: () => [{ gid: 1, name: 'A' }], onVisit: () => {} },
+    });
+    await withFriendCheckDue(legacy, async () => {
+        await legacy.run({ farmDeadline: () => Infinity, canContinue: () => true });
+        const legacyDelay = legacy.getRoutineState().nextCheckAt - Date.now();
+        assert.ok(legacyDelay >= 175_000 && legacyDelay <= 600_500, `旧配置应回退 3–10 分钟，实际 ${legacyDelay}ms`);
+    });
+});
+
+test('好友巡查让路或失败时不重掷随机间隔，只做短退避或同步退避', async () => {
+    const visits = [];
+    const level = loadAutomation({
+        automation: {
+            ranch_friend_enabled: true,
+            ranch_friend_steal: true,
+            ranch_friend_check_min_minutes: 2,
+            ranch_friend_check_max_minutes: 4,
+        },
+        friendDeps: { roster: () => [{ gid: 1, name: 'A' }], onVisit: gid => visits.push(gid) },
+    });
+    await withFriendCheckDue(level, async () => {
+        await level.run({ farmDeadline: () => Infinity, canContinue: () => true });
+        assert.deepEqual(visits, [1]);
+        const scheduled = level.getRoutineState().nextCheckAt - Date.now();
+        assert.ok(scheduled >= 115_000, '正常完成后的随机间隔仍大于让路退避');
+    });
+    // 让路（农场优先）：到下次好友巡查时触发，短退避 20s 重进场，不重掷随机间隔。
+    await withClockOffset(86_400_000 + 241_000, () => level.run({ farmDeadline: () => Infinity, canContinue: () => false }));
+    const yielded = await withClockOffset(86_400_000 + 241_000, () => level.getRoutineState().nextCheckAt - Date.now());
+    assert.ok(yielded >= 19_000 && yielded <= 21_000, `让路后应 20 秒重进场，实际 ${yielded}ms`);
 });
 
 test('核对完待核对账本会重置让路退避，立刻允许重新进牧场', async () => {

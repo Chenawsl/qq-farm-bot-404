@@ -141,6 +141,13 @@ test('策略选项与巡查区间边界取自后端校验规则', () => {
   const range = configSource.match(/number\s*<\s*(\d+)\s*\|\|\s*number\s*>\s*(\d+)/)
   assert.ok(range, '后端巡查间隔校验结构变化，请同步设置页边界')
   assert.deepEqual(RANCH_AUTOMATION_LIMITS.checkMinutes, { min: Number(range[1]), max: Number(range[2]) })
+  const friendRange = configSource.match(/key === 'ranch_friend_check_min_minutes' \|\| key === 'ranch_friend_check_max_minutes'\s*\)\s*\{\s*const number = Number\(value\);\s*if \(!Number\.isInteger\(number\) \|\| number < (\d+) \|\| number > (\d+)\)/)
+  assert.ok(friendRange, '后端好友巡查间隔校验结构变化，请同步设置页边界')
+  assert.deepEqual(RANCH_AUTOMATION_LIMITS.friendCheckMinutes, { min: Number(friendRange[1]), max: Number(friendRange[2]) })
+  assert.match(settingsSource, /v-model(?:\.number)?="automation\.automation\.ranch_friend_check_min_minutes"/)
+  assert.match(settingsSource, /v-model(?:\.number)?="automation\.automation\.ranch_friend_check_max_minutes"/)
+  assert.match(bulkSettingsSource, /'ranch_friend_check_min_minutes'/, '批量复制牧场设置时应包含好友巡查最小间隔')
+  assert.match(bulkSettingsSource, /'ranch_friend_check_max_minutes'/, '批量复制牧场设置时应包含好友巡查最大间隔')
 })
 
 test('窝与棚的指定动物按后端 kind 判定，仅 preferred 路径真正生效', () => {

@@ -4,6 +4,7 @@ const { getRuntimeConfig } = require('../config/config');
 const { createModuleLogger } = require('../services/logger');
 const { getTodayKey, loadPersistedStats } = require('../services/stats');
 const { formatSystemDateTime24 } = require('../utils/utils');
+const { LOG_TAG_MODULE, pruneLogsByModule } = require('./log-buffer');
 
 interface RuntimeStateOptions {
     store: any;
@@ -85,7 +86,7 @@ function createRuntimeState(options: RuntimeStateOptions) {
         };
         entry._searchText = `${entry.msg || ''} ${entry.tag || ''} ${JSON.stringify(entry.meta || {})}`.toLowerCase();
         globalLogs.push(entry);
-        if (globalLogs.length > 1000) globalLogs.shift();
+        pruneLogsByModule(globalLogs);
         runtimeEvents.emit('log', entry);
     }
 
@@ -190,12 +191,7 @@ function createRuntimeState(options: RuntimeStateOptions) {
                 // 否则「按模块筛选」对农场/牧场/任务等日志几乎全部筛不出来。
                 const logModule = String((l.meta || {}).module || '');
                 const logTag = String(l.tag || '');
-                const TAG_MODULE: Record<string, string> = {
-                    '农场': 'farm', '好友': 'friend', '仓库': 'warehouse',
-                    '牧场': 'ranch', '任务': 'task', '系统': 'system', '错误': 'system',
-                    'QQ机器人': 'qqbot',
-                };
-                const tagModule = TAG_MODULE[logTag] || '';
+                const tagModule = LOG_TAG_MODULE[logTag] || '';
                 const modules = String(moduleName).split(',').map(part => part.trim()).filter(Boolean);
                 const matched = modules.some((name) => {
                     if (name === 'system') return logModule === 'system' || tagModule === 'system';

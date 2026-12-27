@@ -5,7 +5,7 @@ import { getRanchFriendList, refreshRanchFriendStatus } from './friend-roster';
 import { postToMaster } from '../friend/gid-manager';
 export {};
 
-const { RANCH_SWITCH_KEYS, RANCH_OWN_ACTION_KEYS, RANCH_MARKET_SWITCH_KEYS, RANCH_MARKET_SWITCH_BY_CURRENCY, RANCH_MARKET_DISCOUNT_PINECONE_KEY, RANCH_MARKET_ALL_KEYS, RANCH_NEAR_HARVEST_MS, isRanchMarketEnabled, isRanchActionActive } = require('../../config/ranch-automation');
+const { RANCH_AUTOMATION_DEFAULTS, RANCH_SWITCH_KEYS, RANCH_OWN_ACTION_KEYS, RANCH_MARKET_SWITCH_KEYS, RANCH_MARKET_SWITCH_BY_CURRENCY, RANCH_MARKET_DISCOUNT_PINECONE_KEY, RANCH_MARKET_ALL_KEYS, RANCH_NEAR_HARVEST_MS, normalizeRanchFriendCheckRange, isRanchMarketEnabled, isRanchActionActive } = require('../../config/ranch-automation');
 // 牧场黑名单的落盘改由主进程负责（子进程通过 postToMaster 请求），这里不再直接写库。
 const { getAutomation, getRanchFriendBlacklist } = require('../../models/store');
 const { inScene, isUnlocked } = require('./transport');
@@ -22,11 +22,12 @@ const daily = require('./daily');
 const interactions = require('./friends');
 
 let nextCheckAt = 0;
+// 好友牧场独立巡查的下次到期时间：不走 nextCheckAt（牧场总巡查间隔）。
+let nextFriendCheckAt = 0;
 // 上一轮巡查结束时间，用于 SCENE_REENTRY_MS 之外再给图鉴/一级棚留出快速复查窗口。
 let lastCycleEndAt = 0;
 // 失败后到 retryAt 之前不再被通知唤醒，避免服务端报错时被反复拉起。
 let retryAt = 0;
-let nextFriendIndex = 0;
 let friendVisits = 0;
 let pendingFriend: { gid: string; progress: FriendPatrolProgress } | null = null;
 // 本次巡查用的牧场场景名单。首次同步可能跨多批，让路后复用它继续巡查。
@@ -44,11 +45,27 @@ function syncFriendOrderDay(): void {
     const day = Math.floor((getServerTimeSec() + SHANGHAI_OFFSET_SECONDS) / DAY_SECONDS);
     if (day === friendOrderDay) return;
     friendOrderDay = day;
-    nextFriendIndex = 0;
     friendVisits = 0;
     pendingFriend = null;
+    nextFriendCheckAt = 0;
     patrolFriends = null;
     patrolStatusRefresh = { attempted: new Set<number>(), lastAt: 0, rejected: false };
+}
+
+/** 好友牧场独立巡查区间（整数分钟）；旧配置缺少字段时回退到默认值，并保证 min <= max。 */
+function friendCheckRange(auto: any): { min: number; max: number } {
+    const range: Record<string, any> = {
+        ranch_friend_check_min_minutes: auto.ranch_friend_check_min_minutes ?? RANCH_AUTOMATION_DEFAULTS.ranch_friend_check_min_minutes,
+        ranch_friend_check_max_minutes: auto.ranch_friend_check_max_minutes ?? RANCH_AUTOMATION_DEFAULTS.ranch_friend_check_max_minutes,
+    };
+    normalizeRanchFriendCheckRange(range);
+    return { min: range.ranch_friend_check_min_minutes, max: range.ranch_friend_check_max_minutes };
+}
+
+/** 每次好友巡查正常结束后，在 [min, max] 整数分钟闭区间内重新随机下一次间隔。 */
+function rollFriendCheckInterval(auto: any): number {
+    const { min, max } = friendCheckRange(auto);
+    return (min + Math.floor(Math.random() * (max - min + 1))) * 60_000;
 }
 // 进不去的好友按下一次可重试时间退避，避免每轮都为同一个 GID 白跑一次进场景。
 const friendRetryAt = new Map<number, number>();
@@ -195,11 +212,16 @@ const due = (state: any) => !state.doneToday && Date.now() >= (state.nextCheckAt
 
 function getRoutineState(): any {
     // 未解锁时不再返回 nextCheckAt=0，避免外层每一轮都尝试切场景。
-    if (!isUnlocked()) return { doneToday: true, nextCheckAt: Infinity };
+    if (!isUnlocked()) return { doneToday: true, nextCheckAt: Infinity, ownNextCheckAt: Infinity, friendNextCheckAt: Infinity, friendQuotaResetAt: 0 };
+    syncFriendOrderDay();
     const auto = getAutomation();
+    // 首次启动或跨日重置后，从 [min, max] 随机排一次首轮倒计时，不立即触发好友巡查。
+    if (!nextFriendCheckAt) nextFriendCheckAt = Date.now() + rollFriendCheckInterval(auto);
     const friendOn = friendMasterOn(auto);
     const strokeReset = friendOn && auto.ranch_stroke ? interactions.getInteractionQuotaResetAt('stroke') : 0;
     const mosquitoReset = friendOn && auto.ranch_friend_mosquito ? interactions.getInteractionQuotaResetAt('putMosquito') : 0;
+    // 已开启的互动动作次数用完后，单独下发重置时间，便于前端区分「已关闭」与「次数已用完」。
+    const friendQuotaResetAt = Math.min(strokeReset || Infinity, mosquitoReset || Infinity);
     // 总开关关闭时，子动作即使仍为 true 也不能被当作「有活要干」排入巡查。
     const friendWork = friendOn && (
         auto.ranch_stroke && !strokeReset
@@ -212,7 +234,10 @@ function getRoutineState(): any {
     const ownWork = ownOn && RANCH_OWN_ACTION_KEYS.some((key: string) => ![
         'ranch_grass_buy', 'ranch_activate_shed', ...RANCH_MARKET_ALL_KEYS,
     ].includes(key) && auto[key]);
-    const work = friendWork || ownWork;
+    // 好友巡查按独立随机间隔到期，不再随牧场总巡查间隔一起排入。
+    const friendPending = friendOn && (friendWork || !!pendingFriend) && Date.now() >= nextFriendCheckAt;
+    const friendWake = friendOn && (friendWork || !!pendingFriend) ? nextFriendCheckAt : Infinity;
+    const work = ownWork;
     // 图鉴待补领与一级棚待激活都是「有事要办」的信号，不能因为其余开关都关着就判定无事可做。
     const routineDue = work || ownOn && auto.ranch_activate_shed && shedCheckPending
         || rewardOn && (
@@ -225,11 +250,18 @@ function getRoutineState(): any {
     // 只在它开着、而且门控（牧场总开关 + 自家总开关）都开着时才算待办。
     const discountMarketDue = isRanchMarketEnabled(auto) && auto[RANCH_MARKET_DISCOUNT_PINECONE_KEY] === true
         && Date.now() - marketDiscountCheckedAt >= Math.max(1, Number(auto.ranch_check_minutes) || 5) * 60_000;
-    const pending = routineDue || isRanchMarketEnabled(auto) && (marketCheckPending || discountMarketDue);
+    const marketPending = isRanchMarketEnabled(auto) && (marketCheckPending || discountMarketDue);
+    const ownPending = routineDue || marketPending;
+    const pending = ownPending || friendPending;
     return {
         doneToday: !pending,
-        nextCheckAt: pending ? nextCheckAt : Math.min(strokeReset || Infinity, mosquitoReset || Infinity, rewardOn && auto.ranch_illustrated ? nextBookCheckAt : Infinity,
+        nextCheckAt: pending ? Math.min(nextCheckAt, friendWake) : Math.min(strokeReset || Infinity, mosquitoReset || Infinity, friendWake, rewardOn && auto.ranch_illustrated ? nextBookCheckAt : Infinity,
             isRanchMarketEnabled(auto) && auto[RANCH_MARKET_DISCOUNT_PINECONE_KEY] === true ? marketDiscountCheckedAt + Math.max(1, Number(auto.ranch_check_minutes) || 5) * 60_000 : Infinity),
+        // 分开下发两条倒计时用的唤醒时间：总巡查按 ranch_check_minutes 走，
+        // 好友巡查按独立随机间隔走；未开启或无力可执行时为 Infinity，由 status 层转成 -1。
+        ownNextCheckAt: ownPending ? nextCheckAt : Infinity,
+        friendNextCheckAt: friendOn && (friendWork || !!pendingFriend) ? nextFriendCheckAt : Infinity,
+        friendQuotaResetAt: Number.isFinite(friendQuotaResetAt) ? friendQuotaResetAt : 0,
     };
 }
 
@@ -248,6 +280,8 @@ async function run(options: { farmDeadline?: () => number; canContinue?: () => b
     const auto: RanchAutomationConfig = getAutomation();
     if (!cycleStartedAt) cycleStartedAt = Date.now();
     nextCheckAt = cycleStartedAt + auto.ranch_check_minutes * 60_000;
+    // 好友巡查是否到期由独立间隔决定；让路后的断点续跑不受间隔限制。
+    const friendDue = friendMasterOn(auto) && (!!pendingFriend || friendVisits > 0 || Date.now() >= nextFriendCheckAt);
     // 记下进门时的通知版本，用来区分「本轮中途收到新通知」与「上一轮留下的旧标记」。
     const shedNotifyAtStart = shedNotifyRevision;
     try {
@@ -255,6 +289,7 @@ async function run(options: { farmDeadline?: () => number; canContinue?: () => b
         // 农场名单里的好友不一定开了牧场。名单同步在 friends 阶段内做，避免带着农场名单切场景。
         if (options.canContinue?.() === false || Date.now() >= (options.farmDeadline?.() ?? Infinity)) {
             nextCheckAt = Date.now() + SCENE_REENTRY_MS;
+            nextFriendCheckAt = nextCheckAt;
             return;
         }
         await inScene(async (cells: any) => {
@@ -752,6 +787,7 @@ async function run(options: { farmDeadline?: () => number; canContinue?: () => b
             // 大名单会跨多个切片，到期的每日奖励在继续巡查前先执行，避免拖到最后被让路截断。
             if (pendingFriend || friendVisits > 0) await claimDailyRewards();
             await phase('friends', async () => {
+                if (!friendDue) return;
                 if (Object.keys(FRIEND_CONTROLS).some(canInteract)) {
                     syncFriendOrderDay();
                     checkpoint();
@@ -775,13 +811,15 @@ async function run(options: { farmDeadline?: () => number; canContinue?: () => b
                     // 摸头和放蚊都用完次数时，只能靠好友状态名单决定还要不要进门。
                     const statusDecides = () => !wanted('stroke') && !wanted('putMosquito');
                     if (Object.keys(FRIEND_CONTROLS).some(wanted)) {
-                        // 沿用本轮巡查，每轮最多拜访三位，避免长期占用农牧场共用连接。
-                        // scanned 与 friendVisits 分开：跳过的好友不计入拜访名额。
-                        for (let scanned = 0; scanned < friends.length && friendVisits < Math.min(3, friends.length)
-                            && Object.keys(FRIEND_CONTROLS).some(wanted); scanned++, nextFriendIndex++) {
+                        // 本轮遍历全部符合要求的牧场好友；跳过的（黑名单/冷却/无待办）不计入 friendVisits，
+                        // 让路时从 pendingFriend 断点续跑，不重掷好友巡查间隔。
+                        const startIndex = pendingFriend
+                            ? Math.max(0, friends.findIndex(row => String(row.gid) === String(pendingFriend?.gid)))
+                            : 0;
+                        for (let friendIndex = startIndex; friendIndex < friends.length; friendIndex++) {
+                            if (!Object.keys(FRIEND_CONTROLS).some(wanted)) break;
+                            const friend = friends[friendIndex];
                             checkpoint();
-                            const friend = (pendingFriend && friends.find(row => String(row.gid) === pendingFriend?.gid))
-                                || friends[nextFriendIndex % friends.length];
                             const gid = String(friend.gid);
                             // 黑名单可能在巡查过程中被主进程更新，每次进门前重新读一次。
                             const canVisit = () => !getRanchFriendBlacklist(process.env.FARM_ACCOUNT_ID).includes(friend.gid);
@@ -795,7 +833,7 @@ async function run(options: { farmDeadline?: () => number; canContinue?: () => b
                                 if (Date.now() - patrolStatusRefresh.lastAt < 1000) await randomDelay(500, 1000);
                                 checkpoint(true);
                                 try {
-                                    const queried = await refreshRanchFriendStatus(friends, nextFriendIndex % friends.length);
+                                    const queried = await refreshRanchFriendStatus(friends, friendIndex);
                                     for (const id of queried) patrolStatusRefresh.attempted.add(id);
                                 } catch (error: any) {
                                     // 服务端不支持该接口时本轮改为直接进门核对，不当作失败。
@@ -850,6 +888,9 @@ async function run(options: { farmDeadline?: () => number; canContinue?: () => b
                             friendVisits++;
                         }
                     }
+                    // 好友巡查正常完成后才在 [min, max] 之间重新随机下一次间隔；
+                    // 未开启任何好友动作时不重掷，避免刚打开动作还要等一个随机间隔。
+                    nextFriendCheckAt = Date.now() + rollFriendCheckInterval(auto);
                 }
             });
 
@@ -866,12 +907,16 @@ async function run(options: { farmDeadline?: () => number; canContinue?: () => b
     } catch (error: any) {
         if (error.code === 'RANCH_PATROL_YIELD') {
             nextCheckAt = Date.now() + SCENE_REENTRY_MS;
+            // 让路时保留好友断点，短暂重进场后续跑，不重掷随机间隔。
+            nextFriendCheckAt = Date.now() + SCENE_REENTRY_MS;
             return;
         }
         // 好友巡查没跑完时保留进度，切场景异常不再让整轮从头开始。
         resetCycle(pendingFriend !== null);
         if (error.code === 'RANCH_AUTOMATION_DISABLED') return;
         nextCheckAt = Date.now() + Math.max(auto.ranch_check_minutes, 10) * 60_000;
+        // 失败退避也同步好友巡查，避免错误期间被独立间隔反复拉起。
+        nextFriendCheckAt = nextCheckAt;
         // 失败后进入退避，通知类唤醒在此期间不再提前排期。
         retryAt = nextCheckAt;
         log('牧场', `日常牧场巡查失败：${error.message}`, { module: 'ranch', event: 'ranch_automation', result: 'error' });
@@ -883,6 +928,8 @@ module.exports = {
     resetSchedule: () => {
         requestMarketCheck();
         nextCheckAt = 0;
+        // 重启/重连/配置刷新后重新随机排一次好友巡查倒计时，不立即触发一轮好友清理。
+        nextFriendCheckAt = Date.now() + rollFriendCheckInterval(getAutomation());
         lastMarketRotation = null;
         lastMarketBalances.clear();
         marketDiscountCheckedAt = 0;

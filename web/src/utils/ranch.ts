@@ -1570,6 +1570,9 @@ export const RANCH_AUTOMATION_DEFAULTS = {
   // 后端 ranch_daily_benefit 默认开启，前端需与其保持一致，否则总开关恢复默认时会漏掉这项。
   ranch_daily_benefit: true,
   ranch_check_minutes: 5,
+  // 好友牧场独立巡查间隔：不走 ranch_check_minutes，每次巡查完成后在 [min, max] 内重新随机取值。
+  ranch_friend_check_min_minutes: 3,
+  ranch_friend_check_max_minutes: 10,
   ranch_strategy: 'level',
   ranch_bag_fallback: 'level',
   // 后端 ranch_giant_book_fallback：自动点亮巨大图鉴没有可购买目标时的回退。
@@ -1695,6 +1698,7 @@ export function isRanchFeedStage(value: unknown): value is RanchFeedStage {
 
 export const RANCH_AUTOMATION_LIMITS = {
   checkMinutes: { min: 1, max: 60 },
+  friendCheckMinutes: { min: 1, max: 1440 },
   grassThresholdPercent: { min: 1, max: 100 },
 } as const
 

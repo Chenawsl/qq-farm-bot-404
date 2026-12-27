@@ -80,6 +80,9 @@ export const RANCH_AUTOMATION_DEFAULTS = {
     ranch_share: true,
     ranch_daily_benefit: true,
     ranch_check_minutes: 5,
+    // 好友牧场独立巡查间隔：不走 ranch_check_minutes，每次好友巡查完成后在 [min, max] 内重新随机取值。
+    ranch_friend_check_min_minutes: 3,
+    ranch_friend_check_max_minutes: 10,
     ranch_strategy: 'level' as RanchStrategy,
     ranch_bag_fallback: 'level' as RanchFallbackStrategy,
     // 自动点亮巨大图鉴没有当前可购买目标时使用的回退策略，不复用“背包缺货”回退字段。
@@ -214,6 +217,13 @@ export function normalizeRanchSetting(key: string, value: unknown): boolean | nu
         }
         return number;
     }
+    if (key === 'ranch_friend_check_min_minutes' || key === 'ranch_friend_check_max_minutes') {
+        const number = Number(value);
+        if (!Number.isInteger(number) || number < 1 || number > 1440) {
+            throw Object.assign(new Error('好友牧场巡查间隔必须是 1–1440 的整数分钟（最长 24 小时）'), { code: 'INVALID_CONFIG' });
+        }
+        return number;
+    }
     if (key === 'ranch_grass_threshold_percent') {
         const number = Number(value);
         if (!Number.isInteger(number) || number < 1 || number > 100) {
@@ -223,6 +233,22 @@ export function normalizeRanchSetting(key: string, value: unknown): boolean | nu
     }
     if (typeof value !== 'boolean') throw Object.assign(new Error('牧场开关必须为布尔值'), { code: 'INVALID_CONFIG' });
     return value;
+}
+
+/**
+ * 好友牧场巡查区间归一化：单键校验只能保证各自落在 1–1440（最长 24 小时），
+ * 仍需保证最小值不大于最大值（与 worker 的 normalizeIntervalRangeSec 一致，越界时交换）。
+ */
+export function normalizeRanchFriendCheckRange(automation: Record<string, any>): void {
+    const minKey = 'ranch_friend_check_min_minutes';
+    const maxKey = 'ranch_friend_check_max_minutes';
+    const min = Number(automation[minKey]);
+    const max = Number(automation[maxKey]);
+    if (!Number.isInteger(min) || min < 1 || min > 1440) automation[minKey] = RANCH_AUTOMATION_DEFAULTS[minKey];
+    if (!Number.isInteger(max) || max < 1 || max > 1440) automation[maxKey] = RANCH_AUTOMATION_DEFAULTS[maxKey];
+    if (automation[minKey] > automation[maxKey]) {
+        [automation[minKey], automation[maxKey]] = [automation[maxKey], automation[minKey]];
+    }
 }
 
 export const RANCH_MARKET_SWITCH_BY_CURRENCY = {

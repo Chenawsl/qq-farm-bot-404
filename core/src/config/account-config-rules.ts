@@ -1,6 +1,6 @@
 import type { AccountConfig, AutomationConfig, BagSeedFallbackStrategy, FertilizerLandType, FertilizerMode, IntervalConfig, PlantingStrategy, QuietHoursConfig } from '../types/config';
 const { parseHourOfDay } = require('../utils/hour-of-day');
-const { RANCH_AUTOMATION_DEFAULTS, normalizeRanchSetting, migrateRanchMarketAutomation, migrateRanchMasterAutomation } = require('./ranch-automation');
+const { RANCH_AUTOMATION_DEFAULTS, normalizeRanchSetting, normalizeRanchFriendCheckRange, migrateRanchMarketAutomation, migrateRanchMasterAutomation } = require('./ranch-automation');
 const { normalizeTravelSwitches } = require('./travel-activity-window');
 const { normalizeQingMeiSwitches } = require('./qingmei-activity-window');
 const {
@@ -380,6 +380,7 @@ function cloneAccountConfig(base: Partial<AccountConfig> = DEFAULT_ACCOUNT_CONFI
         }
         if (srcAutomation[key] !== undefined) (automation as any)[key] = (srcAutomation as any)[key];
     }
+    normalizeRanchFriendCheckRange(automation);
     // 限时活动结束后把历史开关一并归一化为关闭，配置保存时写回，定时任务也不会再被拉起。
     normalizeTravelSwitches(automation as Record<string, any>);
     normalizeQingMeiSwitches(automation as Record<string, any>);
@@ -499,6 +500,7 @@ function normalizeAccountConfig(input: unknown, fallback: AccountConfig = DEFAUL
             }
         }
     }
+    normalizeRanchFriendCheckRange(cfg.automation as Record<string, any>);
 
     if (src.plantingStrategy && ALLOWED_PLANTING_STRATEGIES.includes(src.plantingStrategy)) {
         cfg.plantingStrategy = src.plantingStrategy;

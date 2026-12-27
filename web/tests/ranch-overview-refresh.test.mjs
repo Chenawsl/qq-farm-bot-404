@@ -14,7 +14,10 @@ test('牧场概览不会重复叠加刷新请求，日志刷新使用独立 load
   assert.match(panel, /if \(!currentAccountId\.value \|\| logsLoading\.value\)/)
   assert.match(panel, /:loading="logsLoading"/)
   assert.match(panel, /:loading="loading" :disabled="loading"/)
-  assert.doesNotMatch(panel, /setInterval/)
+  // 倒计时定时器只做本地秒数递减，不轮询 /api/ranch（读快照要临时切场景）。
+  assert.doesNotMatch(panel, /setInterval\(\s*refresh/)
+  assert.match(panel, /setInterval\(updateRanchCountdowns, 1000\)/)
+  assert.match(panel, /clearInterval\(ranchCountdownTimer\)/)
 })
 
 test('牧场状态 store 合并同视图并发请求，并为读取请求留出 45s 超时', () => {

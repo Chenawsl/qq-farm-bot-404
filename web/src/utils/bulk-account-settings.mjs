@@ -33,7 +33,8 @@ const automationKeys = [
   'ranch_feed_normal', 'ranch_feed_normal_stage', 'ranch_feed_organic', 'ranch_feed_organic_stage',
   'ranch_clean', 'ranch_stroke', 'ranch_lab_auto', 'ranch_decor_place', 'ranch_decor_gift', 'ranch_open_shiny_gift', 'ranch_friend_steal', 'ranch_friend_produce',
   'ranch_friend_clean', 'ranch_friend_mosquito', 'ranch_task', 'ranch_illustrated',
-  'ranch_share', 'ranch_daily_benefit', 'ranch_check_minutes', 'ranch_strategy',
+  'ranch_share', 'ranch_daily_benefit', 'ranch_check_minutes',
+  'ranch_friend_check_min_minutes', 'ranch_friend_check_max_minutes', 'ranch_strategy',
   'ranch_bag_fallback', 'ranch_giant_book_fallback', 'ranch_coop_animal', 'ranch_shed_animal',
   'ranch_coop_cub_priority', 'ranch_shed_cub_priority',
 ]
