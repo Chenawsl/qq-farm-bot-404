@@ -85,6 +85,16 @@ onUnmounted(() => {
         <div class="app-topbar-actions">
           <!-- 桌面端场景切换在侧栏顶部；抽屉收起时看不到侧栏，顶栏留一个紧凑开关 -->
           <SceneSwitch class="lg:hidden" />
+          <button
+            type="button"
+            class="app-icon-button"
+            :title="appStore.isDark ? '切换日间模式' : '切换夜间模式'"
+            :aria-label="appStore.isDark ? '切换日间模式' : '切换夜间模式'"
+            :aria-pressed="appStore.isDark"
+            @click="appStore.toggleDark()"
+          >
+            <div :class="appStore.isDark ? 'i-carbon-sun text-lg' : 'i-carbon-moon text-lg'" />
+          </button>
           <TopAccountMenu />
         </div>
       </header>
@@ -216,7 +226,25 @@ onUnmounted(() => {
     display: none;
   }
   .app-topbar {
-    gap: 0.5rem;
+    gap: 0.375rem;
+  }
+  /* 窄屏下给页面标题留足两字宽度，新增的夜间模式按钮不能把标题挤没。 */
+  .app-topbar-title {
+    min-width: 3.25rem;
+  }
+  .app-icon-button {
+    height: 2.25rem;
+    width: 2.25rem;
+  }
+  .app-topbar-actions {
+    gap: 0;
+  }
+}
+
+@media (max-width: 420px) {
+  /* 极窄屏隐藏移动端重复角标，品牌仍可在侧栏看到。 */
+  .app-topbar > img {
+    display: none;
   }
 }
 </style>

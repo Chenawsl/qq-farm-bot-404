@@ -24,7 +24,7 @@ test('牧场日志合并历史拉取与实时日志，按时间排序并去重',
 })
 
 test('按模块拉取的日志先归一化，且日志判据与时间格式化容忍缺失字段', () => {
-  assert.match(statusStore, /import \{ normalizeRuntimeLog \} from '@\/utils\/runtime-log'/)
+  assert.match(statusStore, /import \{[^}]*normalizeRuntimeLog[^}]*\} from '@\/utils\/runtime-log'/)
   assert.match(statusStore, /\.map\(\(item: any\) => normalizeRuntimeLog\(item\)\)/)
   assert.match(overview, /String\(log\.event \|\| ''\)\.startsWith\('ranch_'\)/)
   assert.match(overview, /const time = String\(log\?\.time \|\| ''\)/)

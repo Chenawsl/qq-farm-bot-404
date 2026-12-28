@@ -4,7 +4,9 @@ import type { RuntimeLogEntry } from '@/utils/runtime-log'
 import { storeToRefs } from 'pinia'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import RanchCareerPanel from '@/components/ranch/RanchCareerPanel.vue'
+import RanchTodayStatsPanel from '@/components/ranch/RanchTodayStatsPanel.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import { useRanchTodayStats } from '@/composables/ranch/useRanchTodayStats'
 import { useAccountStore } from '@/stores/account'
 import { useRanchStore } from '@/stores/ranch'
 import { useStatusStore } from '@/stores/status'
@@ -29,6 +31,16 @@ const statusStore = useStatusStore()
 const { currentAccountId, currentAccount } = storeToRefs(accountStore)
 const { state, loading, loaded, error } = storeToRefs(ranchStore)
 const { logs: statusLogs, status, statusAccountId } = storeToRefs(statusStore)
+
+// 必须在 currentAccountId 解构之后创建：composable 内部 watch 会立即求值。
+const {
+  stats: todayStats,
+  loading: todayStatsLoading,
+  loaded: todayStatsLoaded,
+  error: todayStatsError,
+  load: loadTodayStats,
+  clear: clearTodayStats,
+} = useRanchTodayStats(computed(() => currentAccountId.value || ''))
 
 /** 后端 snapshot 的 currencies 固定为 [1007 金券, 1002 点券, 1005 金豆豆, 1008 松果, 7002 便便]。 */
 const ASSET_ITEM_IDS = [1007, 1002, 1005, 1008]
@@ -178,6 +190,7 @@ let ranchFriendRemainSec: number | null = null
 let ranchFriendQuotaResetAt = 0
 let lastRanchStatusAtMs = 0
 let ranchCountdownTimer: ReturnType<typeof window.setInterval> | null = null
+let todayStatsTimer: ReturnType<typeof window.setInterval> | null = null
 
 function formatCheckDuration(seconds: number) {
   if (seconds <= 0)
@@ -281,6 +294,7 @@ async function loadLogs() {
 function refreshAll() {
   refresh()
   void loadLogs()
+  void loadTodayStats()
 }
 
 function onVisibilityChange() {
@@ -336,6 +350,7 @@ watch(currentAccountId, (newId, oldId) => {
     return
   ranchStore.clearRanchData()
   fetchedRanchLogs.value = []
+  clearTodayStats()
   refreshAll()
 })
 
@@ -343,12 +358,19 @@ onMounted(() => {
   refreshAll()
   updateRanchCountdowns()
   ranchCountdownTimer = window.setInterval(updateRanchCountdowns, 1000)
+  // 今日统计只读磁盘流水，不切场景；页面可见时低频同步后台自动化产生的新记录。
+  todayStatsTimer = window.setInterval(() => {
+    if (document.visibilityState === 'visible' && currentAccountId.value)
+      void loadTodayStats()
+  }, 60_000)
   document.addEventListener('visibilitychange', onVisibilityChange)
 })
 
 onBeforeUnmount(() => {
   if (ranchCountdownTimer !== null)
     window.clearInterval(ranchCountdownTimer)
+  if (todayStatsTimer !== null)
+    window.clearInterval(todayStatsTimer)
   document.removeEventListener('visibilitychange', onVisibilityChange)
 })
 </script>
@@ -573,6 +595,16 @@ onBeforeUnmount(() => {
         <!-- 生涯是四张卡里唯一带列表的，占满整行才不会把产物名挤成省略号。 -->
         <div v-if="state.career" class="lg:col-span-3 sm:col-span-2">
           <RanchCareerPanel :career="state.career" />
+        </div>
+
+        <div class="lg:col-span-3 sm:col-span-2">
+          <RanchTodayStatsPanel
+            :stats="todayStats"
+            :loading="todayStatsLoading"
+            :loaded="todayStatsLoaded"
+            :error="todayStatsError"
+            @refresh="loadTodayStats()"
+          />
         </div>
       </div>
 

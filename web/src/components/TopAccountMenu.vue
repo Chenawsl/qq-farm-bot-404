@@ -252,7 +252,7 @@ async function handleAccountSaved() {
       :aria-expanded="showAccountDropdown"
       :aria-controls="dropdownId"
       aria-label="选择和管理账号"
-      class="h-10 max-w-[min(46vw,260px)] flex items-center gap-2 rounded-lg border border-transparent px-1.5 text-left transition sm:px-2 hover:border-[var(--surface-border)] hover:bg-[var(--surface-2)]"
+      class="h-10 max-w-[min(34vw,260px)] flex items-center gap-2 rounded-lg border border-transparent px-1.5 text-left transition sm:max-w-[min(46vw,260px)] sm:px-2 hover:border-[var(--surface-border)] hover:bg-[var(--surface-2)]"
       @keydown.escape="closeDropdown"
       @click="toggleDropdown"
     >

@@ -87,6 +87,17 @@ onBeforeUnmount(() => clearInterval(countdown))
   <div class="login-root h-full w-full overflow-auto">
     <div class="login-halo" aria-hidden="true" />
 
+    <button
+      type="button"
+      class="login-theme-toggle"
+      :title="appStore.isDark ? '切换日间模式' : '切换夜间模式'"
+      :aria-label="appStore.isDark ? '切换日间模式' : '切换夜间模式'"
+      :aria-pressed="appStore.isDark"
+      @click="appStore.toggleDark()"
+    >
+      <div :class="appStore.isDark ? 'i-carbon-sun text-lg' : 'i-carbon-moon text-lg'" />
+    </button>
+
     <div class="relative mx-auto max-w-sm min-h-full flex flex-col justify-center gap-7 px-5 py-10">
       <header class="flex flex-col items-center gap-3 text-center">
         <div class="login-mark">
@@ -164,5 +175,28 @@ onBeforeUnmount(() => clearInterval(countdown))
   border-radius: 1rem;
   background: var(--theme-gradient);
   box-shadow: var(--shadow-2);
+}
+
+.login-theme-toggle {
+  position: fixed;
+  top: max(1rem, env(safe-area-inset-top, 0px));
+  right: max(1rem, env(safe-area-inset-right, 0px));
+  z-index: 20;
+  display: inline-flex;
+  height: 2.5rem;
+  width: 2.5rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--surface-border);
+  background: var(--surface-1);
+  color: var(--text-2);
+  box-shadow: var(--shadow-1);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.login-theme-toggle:hover {
+  background: var(--surface-2);
+  color: var(--text-1);
 }
 </style>
