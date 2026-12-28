@@ -93,7 +93,7 @@ onBeforeUnmount(() => clearInterval(countdown))
       :title="appStore.isDark ? '切换日间模式' : '切换夜间模式'"
       :aria-label="appStore.isDark ? '切换日间模式' : '切换夜间模式'"
       :aria-pressed="appStore.isDark"
-      @click="appStore.toggleDark()"
+      @click="appStore.setThemeMode(appStore.isDark ? 'light' : 'dark')"
     >
       <div :class="appStore.isDark ? 'i-carbon-sun text-lg' : 'i-carbon-moon text-lg'" />
     </button>
