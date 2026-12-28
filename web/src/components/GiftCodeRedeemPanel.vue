@@ -3,6 +3,7 @@ import { storeToRefs } from 'pinia'
 import { computed, onMounted, ref, watch } from 'vue'
 import api from '@/api'
 import { getPlatformClass, getPlatformLabel, useAccountStore } from '@/stores/account'
+import { MAX_GIFT_CODES_PER_REQUEST, splitGiftCodes, validateGiftCodeBatch } from '@/utils/gift-codes'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 
@@ -15,6 +16,7 @@ import BaseInput from '@/components/ui/BaseInput.vue'
  */
 interface GiftCodeResult {
   accountId: string
+  giftCode?: string
   ok: boolean
   outcomeUnknown?: boolean
   items?: Array<{ id?: number, count?: number, name?: string }>
@@ -36,6 +38,9 @@ const touched = ref(false)
 const accountList = computed(() => accounts.value || [])
 const selectedSet = computed(() => new Set(selectedIds.value.map(String)))
 const allSelected = computed(() => accountList.value.length > 0 && selectedIds.value.length === accountList.value.length)
+const parsedCodes = computed(() => splitGiftCodes(code.value))
+const batchError = computed(() => validateGiftCodeBatch(parsedCodes.value, selectedIds.value.length))
+const hasMultipleCodes = computed(() => parsedCodes.value.length > 1)
 
 function accountOf(accountId: string) {
   return accountList.value.find(item => String(item.id) === String(accountId))
@@ -94,6 +99,11 @@ function resultText(result: GiftCodeResult): string {
   return result.message || '兑换失败'
 }
 
+function removeCode(index: number) {
+  const next = parsedCodes.value.filter((_, i) => i !== index)
+  code.value = next.join('\n')
+}
+
 /** 结果色只表达三种含义：成功、结果未知（可能已到账）、失败。 */
 function resultTone(result: GiftCodeResult): string {
   if (result.ok)
@@ -111,9 +121,10 @@ function errorMessage(reason: unknown): string {
 }
 
 async function redeem() {
-  const text = code.value.trim()
-  if (!text) {
-    error.value = '请输入口令码'
+  const codes = parsedCodes.value
+  const validation = batchError.value
+  if (validation) {
+    error.value = validation
     return
   }
   if (selectedIds.value.length === 0) {
@@ -127,9 +138,9 @@ async function redeem() {
   results.value = []
   try {
     const { data } = await api.post('/api/giftcode/redeem', {
-      code: text,
+      codes,
       accountIds: selectedIds.value,
-    }, { timeout: 60000 })
+    }, { timeout: 180000 })
     if (data?.ok) {
       results.value = (data.data?.results || []) as GiftCodeResult[]
       summary.value = data.message || ''
@@ -167,7 +178,7 @@ watch(currentAccountId, (id) => {
           口令码兑换
         </h3>
         <p class="mt-1 text-[var(--text-meta)] text-[var(--text-3)]">
-          把同一个口令码发给你选中的账号，奖励由游戏服务端发放到背包或邮箱。
+          粘贴一个或多个口令码，自动拆分后依次发给你选中的账号，奖励由游戏服务端发放到背包或邮箱。
         </p>
       </div>
       <span class="gift-count" :class="{ 'is-all': allSelected }">
@@ -180,7 +191,7 @@ watch(currentAccountId, (id) => {
         <BaseInput
           v-model="code"
           label="口令码 / 礼包码"
-          placeholder="粘贴或输入游戏内发放的口令码"
+          placeholder="粘贴或输入口令码，多个可用换行、空格、逗号或顿号分隔"
           :disabled="submitting"
           @keyup.enter="redeem"
         />
@@ -190,11 +201,40 @@ watch(currentAccountId, (id) => {
         size="sm"
         class="shrink-0"
         :loading="submitting"
-        :disabled="submitting || selectedIds.length === 0"
+        :disabled="submitting || selectedIds.length === 0 || parsedCodes.length === 0 || parsedCodes.length > MAX_GIFT_CODES_PER_REQUEST"
         @click="redeem"
       >
         立即兑换
       </BaseButton>
+    </div>
+
+    <div v-if="parsedCodes.length" class="ui-subtle-panel p-3">
+      <div class="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <span class="text-xs text-[var(--text-3)]">已拆分 {{ parsedCodes.length }} 个口令码（最多 {{ MAX_GIFT_CODES_PER_REQUEST }} 个）</span>
+        <button
+          v-if="!submitting"
+          type="button"
+          class="gift-link is-muted"
+          @click="code = ''"
+        >
+          清空输入
+        </button>
+      </div>
+      <div class="flex flex-wrap gap-1.5">
+        <span v-for="(item, index) in parsedCodes" :key="`${index}-${item}`" class="gift-code-chip">
+          <span class="gift-code-index">{{ index + 1 }}</span>
+          <span class="gift-code-value">{{ item }}</span>
+          <button
+            v-if="!submitting"
+            type="button"
+            class="gift-code-remove"
+            :aria-label="`移除第 ${index + 1} 个口令码`"
+            @click="removeCode(index)"
+          >
+            ×
+          </button>
+        </span>
+      </div>
     </div>
 
     <div class="ui-subtle-panel p-3">
@@ -257,6 +297,7 @@ watch(currentAccountId, (id) => {
           <span v-if="platformOf(String(result.accountId))">{{ platformOf(String(result.accountId)) }}</span>
           {{ nameOf(String(result.accountId)) }}
         </span>
+        <span v-if="hasMultipleCodes && result.giftCode" class="gift-result-code">{{ result.giftCode }}</span>
         <span class="gift-result-text" :class="resultTone(result)">
           {{ resultText(result) }}
         </span>
@@ -385,6 +426,55 @@ watch(currentAccountId, (id) => {
   flex: none;
   color: var(--text-1);
   font-weight: 500;
+}
+
+.gift-result-code {
+  flex: none;
+  padding: 0.0625rem 0.375rem;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.6875rem;
+  overflow-wrap: anywhere;
+}
+
+.gift-code-chip {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.1875rem 0.5rem;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--r-sm);
+  background: var(--surface-1);
+  color: var(--text-1);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.75rem;
+}
+
+.gift-code-index {
+  color: var(--text-3);
+  font-size: 0.6875rem;
+}
+
+.gift-code-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gift-code-remove {
+  flex: none;
+  padding: 0 0.125rem;
+  color: var(--text-3);
+  font-size: 0.875rem;
+  line-height: 1;
+}
+
+.gift-code-remove:hover {
+  color: var(--danger);
 }
 
 .gift-result-text {

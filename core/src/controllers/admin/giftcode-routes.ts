@@ -12,7 +12,8 @@ export {};
  * 调度取舍：
  *   - 串行，号与号之间留 400ms 间隔。兑换是写操作，且服务端对同一码有频率/重复判定，
  *     并发打过去容易被判成异常请求，反而全失败。
- *   - 单号失败不影响后面的号，逐号收集结果返回；前端按号展示「成功/失败原因」。
+ *   - 多码 × 多账号按「先码后号」串行展开，每次请求之间留 400ms 间隔；
+ *     单号/单码失败不影响后续组合，逐条收集结果返回，前端按码按号展示。
  *   - 不在服务端做「同一码只兑一次」的本地去重——服务端才知道这码是不是本号领过，
  *     本地拦掉只会让用户以为功能坏了。
  */
@@ -20,6 +21,8 @@ export {};
 const { createAuthRequired, getAccId, handleApiError } = require('./middleware');
 
 const MAX_ACCOUNTS_PER_REQUEST = 20;
+const MAX_CODES_PER_REQUEST = 20;
+const MAX_TOTAL_REDEEMS = 100;
 const ACCOUNT_GAP_MS = 400;
 
 function sleep(ms: number): Promise<void> {
@@ -34,55 +37,85 @@ function normalizeAccountIds(input: unknown, fallback: string): string[] {
     return fallback ? [fallback] : [];
 }
 
+/** 与 services/giftcode.ts 的 normalizeCode 对齐：只去首尾空白（含全角空格与零宽字符），保留大小写。 */
+function normalizeCodes(input: unknown): string[] {
+    const rawList = Array.isArray(input)
+        ? input
+        : (typeof input === 'string' && input.trim() ? [input] : []);
+    return rawList.map(item => String(item ?? '')
+        .replace(/[\u3000\u00a0\u200b-\u200d\ufeff]/g, ' ')
+        .trim());
+}
+
 function mountGiftCodeRoutes(app: Application, ctx: AdminContext): void {
     const authRequired = createAuthRequired(ctx);
 
     /**
      * POST /api/giftcode/redeem
-     * body: { code: string, accountIds?: string[] }
+     * body: { code?: string, codes?: string[], accountIds?: string[] }
      * 不传 accountIds 时只兑换当前账号（沿用 x-account-id）。
+     * codes 与旧的 code 兼容：传 codes 时批量串行兑换，只传 code 时行为与原先一致。
      */
     app.post('/api/giftcode/redeem', authRequired, async (req: Request, res: Response) => {
         try {
-            const code = String(req.body?.code ?? '').trim();
-            if (!code) return res.status(400).json({ ok: false, error: '请输入口令码' });
+            const codes = normalizeCodes(
+                Array.isArray(req.body?.codes) && req.body.codes.length > 0
+                    ? req.body.codes
+                    : req.body?.code,
+            );
+            if (codes.length === 0) return res.status(400).json({ ok: false, error: '请输入口令码' });
+            if (codes.length > MAX_CODES_PER_REQUEST) {
+                return res.status(400).json({ ok: false, error: `一次最多兑换 ${MAX_CODES_PER_REQUEST} 个口令码` });
+            }
+            const invalidIndex = codes.findIndex(code => !code || code.length > 64);
+            if (invalidIndex >= 0) {
+                return res.status(400).json({ ok: false, error: `第 ${invalidIndex + 1} 个口令码为空或超过 64 位` });
+            }
 
             const accountIds = normalizeAccountIds(req.body?.accountIds, getAccId(ctx, req));
             if (accountIds.length === 0) return res.status(400).json({ ok: false, error: '请选择要兑换的账号' });
             if (accountIds.length > MAX_ACCOUNTS_PER_REQUEST) {
                 return res.status(400).json({ ok: false, error: `一次最多兑换 ${MAX_ACCOUNTS_PER_REQUEST} 个账号` });
             }
+            if (codes.length * accountIds.length > MAX_TOTAL_REDEEMS) {
+                return res.status(400).json({ ok: false, error: `一次最多发起 ${MAX_TOTAL_REDEEMS} 次兑换，请减少口令码或账号数量` });
+            }
 
             const results: any[] = [];
-            for (let i = 0; i < accountIds.length; i += 1) {
-                const accountId = accountIds[i];
-                try {
-                    const data = await ctx.provider.redeemGiftCode(accountId, code);
-                    results.push({
-                        accountId,
-                        ok: true,
-                        // 成功时 code 是「发出去的口令」；失败时 code 是错误标识，两者同名不同义，
-                        // 面板只按 ok 分支取值，这里保持原字段以兼容旧前端。
-                        code: data.code,
-                        items: data.items || [],
-                        message: data.message || '兑换成功',
-                        bodyBytes: data.bodyBytes || 0,
-                    });
-                } catch (error: any) {
-                    const message = String(error?.message || '兑换失败');
-                    results.push({
-                        accountId,
-                        ok: false,
-                        code: String(error?.code || ''),
-                        serverCode: Number(error?.serverCode) || 0,
-                        // 超时/中断：兑换可能已经生效，面板要提示去背包确认而不是诱导重试。
-                        outcomeUnknown: Boolean(error?.outcomeUnknown),
-                        // 网关错误 message 形如「xxx.RedeemGiftCode 错误: code=1048002 礼包码无效或不存在」，
-                        // 面板只要后半句。
-                        message: message.replace(/^[^\s]*错误:\s*code=\d+\s*/, '') || '兑换失败',
-                    });
+            for (let c = 0; c < codes.length; c += 1) {
+                const code = codes[c];
+                for (let i = 0; i < accountIds.length; i += 1) {
+                    const accountId = accountIds[i];
+                    try {
+                        const data = await ctx.provider.redeemGiftCode(accountId, code);
+                        results.push({
+                            accountId,
+                            giftCode: code,
+                            ok: true,
+                            // 成功时 code 是「发出去的口令」；失败时 code 是错误标识，两者同名不同义，
+                            // 面板只按 ok 分支取值，这里保持原字段以兼容旧前端；新字段 giftCode 恒为本次口令。
+                            code: data.code,
+                            items: data.items || [],
+                            message: data.message || '兑换成功',
+                            bodyBytes: data.bodyBytes || 0,
+                        });
+                    } catch (error: any) {
+                        const message = String(error?.message || '兑换失败');
+                        results.push({
+                            accountId,
+                            giftCode: code,
+                            ok: false,
+                            code: String(error?.code || ''),
+                            serverCode: Number(error?.serverCode) || 0,
+                            // 超时/中断：兑换可能已经生效，面板要提示去背包确认而不是诱导重试。
+                            outcomeUnknown: Boolean(error?.outcomeUnknown),
+                            // 网关错误 message 形如「xxx.RedeemGiftCode 错误: code=1048002 礼包码无效或不存在」，
+                            // 面板只要后半句。
+                            message: message.replace(/^[^\s]*错误:\s*code=\d+\s*/, '') || '兑换失败',
+                        });
+                    }
+                    if (c < codes.length - 1 || i < accountIds.length - 1) await sleep(ACCOUNT_GAP_MS);
                 }
-                if (i < accountIds.length - 1) await sleep(ACCOUNT_GAP_MS);
             }
 
             const successCount = results.filter(item => item.ok).length;
@@ -90,7 +123,8 @@ function mountGiftCodeRoutes(app: Application, ctx: AdminContext): void {
             res.json({
                 ok: true,
                 data: {
-                    code,
+                    code: codes[0],
+                    codes,
                     total: results.length,
                     successCount,
                     failedCount: results.length - successCount,
@@ -98,8 +132,8 @@ function mountGiftCodeRoutes(app: Application, ctx: AdminContext): void {
                     results,
                 },
                 message: successCount === results.length
-                    ? `${successCount} 个账号兑换成功`
-                    : `成功 ${successCount} 个，失败 ${results.length - successCount} 个${unknownCount ? `（其中 ${unknownCount} 个结果未知）` : ''}`,
+                    ? `${codes.length > 1 ? `${codes.length} 个口令码、` : ''}${successCount} 次兑换成功`
+                    : `成功 ${successCount} 次，失败 ${results.length - successCount} 次${unknownCount ? `（其中 ${unknownCount} 次结果未知）` : ''}`,
             });
         } catch (error: any) {
             handleApiError(res, error);
