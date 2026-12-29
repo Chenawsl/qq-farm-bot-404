@@ -42,7 +42,9 @@ const QR_EMBED_HREF = 'data:text/css;base64,' + Buffer.from(
 /** 官方网页脚本里的 Ual-Access 签名口令，非用户凭据。 */
 const LOGIN_BUFFER_ACCESS_KEY = 'wgrdg373hy26ww2';
 const DEFAULT_EXPIRES_IN_SECONDS = 7200;
-const GUID_REGISTER_TIMEOUT_MS = 12_000;
+const GUID_REGISTER_TIMEOUT_MS = 20_000;
+const GUID_REGISTER_ATTEMPTS = 2;
+const GUID_REGISTER_RETRY_DELAY_MS = 400;
 
 /** 32 位小写十六进制 guid，与桌面客户端形态一致。 */
 export function newAppStoreGuid(): string {
@@ -67,16 +69,25 @@ export async function registerAppStoreGuid(
     options: GuidRegistrationOptions = {},
 ): Promise<{ close: () => void } | void> {
     const payload = JSON.stringify({ guid, type: 2 });
-    try {
-        if (options.keepAlive) return await wsPingKeepAlive(SUBSCRIBE_URL, payload, timeoutMs, options.headers);
-        await wsPing(SUBSCRIBE_URL, payload, timeoutMs);
-    } catch (error: any) {
-        // 归一成可归类文案；service 层会把「未收到 PONG」转成可操作的中文提示。
-        const reason = /timed out|timeout/i.test(String(error?.message || error))
-            ? 'WeChat client GUID registration did not receive pong'
-            : `WeChat client GUID registration failed: ${String(error?.message || error).slice(0, 120)}`;
-        throw new ChannelExchangeError('appstore', 'guid_register', reason);
+    const isTimeout = (error: any): boolean => /timed out|timeout/i.test(String(error?.message || error));
+    let lastError: any;
+    // 出网抖动时先重试一次；keepAlive 的失败连接不会返回给调用方，重试会建立新连接。
+    for (let attempt = 1; attempt <= GUID_REGISTER_ATTEMPTS; attempt++) {
+        try {
+            if (options.keepAlive) return await wsPingKeepAlive(SUBSCRIBE_URL, payload, timeoutMs, options.headers);
+            await wsPing(SUBSCRIBE_URL, payload, timeoutMs);
+            return;
+        } catch (error: any) {
+            lastError = error;
+            if (!isTimeout(error) || attempt >= GUID_REGISTER_ATTEMPTS) break;
+            await new Promise((resolve) => setTimeout(resolve, GUID_REGISTER_RETRY_DELAY_MS));
+        }
     }
+    // 归一成可归类文案；service 层会把「未收到 PONG」转成可操作的中文提示。
+    const reason = isTimeout(lastError)
+        ? 'WeChat client GUID registration did not receive pong'
+        : `WeChat client GUID registration failed: ${String(lastError?.message || lastError).slice(0, 120)}`;
+    throw new ChannelExchangeError('appstore', 'guid_register', reason);
 }
 
 /** 可注入的 guid 注册入口：运行时走真实 WebSocket，测试里替换成桩。 */
