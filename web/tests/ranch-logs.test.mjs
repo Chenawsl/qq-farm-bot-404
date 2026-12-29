@@ -7,25 +7,29 @@ import { dirname, resolve } from 'node:path'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const overview = readFileSync(resolve(here, '../src/components/ranch/RanchOverview.vue'), 'utf8')
-const statusStore = readFileSync(resolve(here, '../src/stores/status.ts'), 'utf8')
+const sceneLogs = readFileSync(resolve(here, '../src/composables/useSceneLogs.ts'), 'utf8')
+const runtimeLog = readFileSync(resolve(here, '../src/utils/runtime-log.ts'), 'utf8')
 
-test('牧场日志按模块单独拉取，不受混合日志条数限制截断', () => {
-  assert.match(statusStore, /async function fetchModuleLogs\(accountId: string, module: string, limit = 500\)/)
-  assert.match(statusStore, /params: \{ limit, module \}/)
+test('牧场日志走共享场景日志接口，按场景单独拉取并保留独立条数上限', () => {
   assert.match(overview, /const LOG_LIMIT = 200/)
-  assert.match(overview, /statusStore\.fetchModuleLogs\(currentAccountId\.value, 'ranch', 500\)/)
+  assert.match(overview, /useSceneLogs\('ranch', LOG_LIMIT\)/)
+  assert.match(sceneLogs, /api\.get\('\/api\/logs'/)
+  assert.match(sceneLogs, /params: \{ scene, limit \}/)
 })
 
-test('牧场日志合并历史拉取与实时日志，按时间排序并去重', () => {
-  assert.match(overview, /const merged = new Map<string, RuntimeLogEntry>\(\)/)
-  assert.match(overview, /merged\.set\(log\.id, log\)/)
-  assert.match(overview, /\.sort\(\(a, b\) => a\.ts - b\.ts\)/)
-  assert.match(overview, /fetchedRanchLogs\.value = \[\]/)
+test('场景日志合并服务端历史与实时日志，按时间排序并去重', () => {
+  assert.match(runtimeLog, /export function mergeSceneLogs/)
+  assert.match(runtimeLog, /const byId = new Map<string, RuntimeLogEntry>\(\)/)
+  assert.match(runtimeLog, /byId\.set\(entry\.id, entry\)/)
+  assert.match(runtimeLog, /\.sort\(\(a, b\) => a\.ts - b\.ts\)\.slice\(-limit\)/)
+  assert.match(sceneLogs, /mergeSceneLogs\(\[history\.value, live\.value\], limit\)/)
 })
 
-test('按模块拉取的日志先归一化，且日志判据与时间格式化容忍缺失字段', () => {
-  assert.match(statusStore, /import \{[^}]*normalizeRuntimeLog[^}]*\} from '@\/utils\/runtime-log'/)
-  assert.match(statusStore, /\.map\(\(item: any\) => normalizeRuntimeLog\(item\)\)/)
-  assert.match(overview, /String\(log\.event \|\| ''\)\.startsWith\('ranch_'\)/)
-  assert.match(overview, /const time = String\(log\?\.time \|\| ''\)/)
+test('场景日志先归一化，且日志判据与时间格式化容忍缺失字段', () => {
+  assert.match(runtimeLog, /export function recentSceneLogs/)
+  assert.match(runtimeLog, /event\.startsWith\(prefix\)/)
+  assert.match(runtimeLog, /picked\.push\(normalizeRuntimeLog\(entry\)\)/)
+  assert.match(runtimeLog, /export function formatRuntimeLogClock\(time: string\)/)
+  assert.match(overview, /formatRuntimeLogClock\(entry\.log\.time\)/)
+  assert.match(overview, /runtimeLogRowClass\(entry\.log\)/)
 })
