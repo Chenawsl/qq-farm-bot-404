@@ -109,21 +109,31 @@ test('Cookie 罐去掉带双引号的值外层引号', () => {
 });
 
 test('应用宝：OAuth state 为设备 guid，并带整套设备 Cookie', async () => {
-    const spec = await getChannel('appstore').buildOAuth();
-    const url = new URL(spec.url);
-    assert.match(url.hostname, /open\.weixin\.qq\.com$/);
-    assert.equal(url.searchParams.get('appid'), 'wxd44977328b36e647');
-    assert.match(url.searchParams.get('redirect_uri'), /pcyyb_oauth/);
-    assert.equal(url.searchParams.get('state'), getDeviceGuid(), 'appstore scan state must equal the device guid');
-    assert.equal(spec.state, getDeviceGuid());
-    assert.equal(url.searchParams.get('fast_login'), '1');
-    assert.equal(url.searchParams.get('self_redirect'), 'true');
-    assert.equal(spec.headers['User-Agent'], YYB_CLIENT_UA);
-    assert.equal(spec.headers['Referer'], 'https://pc.yyb.qq.com/');
-    assert.deepEqual(spec.cookies, getAppstoreDeviceCookies(), 'must carry the client qq.com device cookies');
-    assert.equal(spec.cookies.guid, spec.state, 'cookie guid must match state');
-    assert.match(spec.cookies.qimei36, /^[0-9a-f]{36}$/);
-    assert.equal(spec.cookies.appid, 'wxd44977328b36e647');
+    const original = guidRegistrar.current;
+    let released = 0;
+    guidRegistrar.current = async () => ({ close: () => { released += 1; } });
+    try {
+        const spec = await getChannel('appstore').buildOAuth();
+        const url = new URL(spec.url);
+        assert.match(url.hostname, /open\.weixin\.qq\.com$/);
+        assert.equal(url.searchParams.get('appid'), 'wxd44977328b36e647');
+        assert.match(url.searchParams.get('redirect_uri'), /pcyyb_oauth/);
+        assert.equal(url.searchParams.get('state'), getDeviceGuid(), 'appstore scan state must equal the device guid');
+        assert.equal(spec.state, getDeviceGuid());
+        assert.equal(url.searchParams.get('fast_login'), '1');
+        assert.equal(url.searchParams.get('self_redirect'), 'true');
+        assert.equal(spec.headers['User-Agent'], YYB_CLIENT_UA);
+        assert.equal(spec.headers['Referer'], 'https://pc.yyb.qq.com/');
+        assert.deepEqual(spec.cookies, getAppstoreDeviceCookies(), 'must carry the client qq.com device cookies');
+        assert.equal(spec.cookies.guid, spec.state, 'cookie guid must match state');
+        assert.match(spec.cookies.qimei36, /^[0-9a-f]{36}$/);
+        assert.equal(spec.cookies.appid, 'wxd44977328b36e647');
+        assert.equal(typeof spec.cleanup, 'function');
+        spec.cleanup();
+        assert.equal(released, 1);
+    } finally {
+        guidRegistrar.current = original;
+    }
 });
 
 test('应用宝 guid 与客户端常量形态', () => {
@@ -167,6 +177,47 @@ test('guid 注册与 state 校验失败转成可操作的中文提示', () => {
     assert.match(describeChannelError(channel, noPong), /扫码会话激活未收到网关应答/);
     const badState = new ChannelExchangeError('appstore', 'oauth_callback', 'WeChat authorization state is invalid');
     assert.match(describeChannelError(channel, badState), /状态校验失败，请重新打开二维码/);
+});
+
+test('应用宝 guid 激活超时后自动重试一次', async () => {
+    const ws = require('../dist/services/wx-login/channels/ws');
+    const { registerAppStoreGuid } = require('../dist/services/wx-login/channels/appstore');
+    const original = ws.wsPingKeepAlive;
+    let calls = 0;
+    ws.wsPingKeepAlive = async () => {
+        calls += 1;
+        if (calls === 1) throw new Error('WebSocket round trip timed out');
+        return { close() {} };
+    };
+    try {
+        const result = await registerAppStoreGuid('a'.repeat(32), 30, { keepAlive: true });
+        assert.equal(calls, 2);
+        assert.equal(typeof result.close, 'function');
+    } finally {
+        ws.wsPingKeepAlive = original;
+    }
+});
+
+test('应用宝 guid 激活连续超时只重试一次并保留可读错误', async () => {
+    const ws = require('../dist/services/wx-login/channels/ws');
+    const { registerAppStoreGuid } = require('../dist/services/wx-login/channels/appstore');
+    const original = ws.wsPingKeepAlive;
+    let calls = 0;
+    ws.wsPingKeepAlive = async () => {
+        calls += 1;
+        throw new Error('WebSocket round trip timed out');
+    };
+    try {
+        await assert.rejects(
+            () => registerAppStoreGuid('a'.repeat(32), 30, { keepAlive: true }),
+            (error) => error instanceof ChannelExchangeError
+                && error.stage === 'guid_register'
+                && /receive pong/i.test(error.message),
+        );
+        assert.equal(calls, 2);
+    } finally {
+        ws.wsPingKeepAlive = original;
+    }
 });
 
 test('WebSocket 帧编码与 URL 解析', () => {
@@ -319,7 +370,9 @@ test('手游助手回调缺少运行时授权时拒绝', async () => {
 test('service：应用宝扫码会话注入设备 Cookie（state=设备 guid），雷电不能走自动连回', async () => {
     const service = new WxLoginService();
     const originalFetch = globalThis.fetch;
+    const originalGuidRegister = guidRegistrar.current;
     const pageCalls = [];
+    guidRegistrar.current = async () => ({ close() {} });
     globalThis.fetch = async (url, init = {}) => {
         if (String(url).includes('open.weixin.qq.com')) {
             pageCalls.push({ url: String(url), init });
@@ -347,5 +400,6 @@ test('service：应用宝扫码会话注入设备 Cookie（state=设备 guid）�
     }
     finally {
         globalThis.fetch = originalFetch;
+        guidRegistrar.current = originalGuidRegister;
     }
 });
