@@ -121,7 +121,7 @@ export class WorkerApiDispatcher {
                     result = await require('../services/ranch').getRanchState(args[0], args[1], args[2] ?? undefined);
                     break;
                 case 'getRestaurantState':
-                    result = await require('../services/restaurant').getRestaurantState(args[0] || 'overview');
+                    result = await require('../services/restaurant').getRestaurantState(args[0] || 'overview', msg.queueDeadline);
                     break;
                 case 'operateRestaurant':
                     result = await require('../services/restaurant').operateRestaurant(args[0], args[1] || {});
@@ -547,9 +547,6 @@ export class WorkerApiDispatcher {
                     break;
                 case 'sendTravelInvite':
                     result = await require('../services/activity-center').sendTravelInvite(undefined, args[0]);
-                    break;
-                case 'acceptTravelInvite':
-                    result = await require('../services/activity-center').acceptTravelInvite(undefined, args[0]);
                     break;
                 case 'claimTravelInitialItem':
                     result = await require('../services/activity-center').claimTravelInitialItem();
