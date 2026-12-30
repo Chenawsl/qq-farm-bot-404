@@ -182,4 +182,4 @@
 - 上游仓库 `muyuewang/qq-farm-bot-404`；从 `ba70bd9bc62e3fd13843d83a41a6dff4fb974e8d` 更新到 `3f15e4f5b20c7a313d5087bd44f8555ca89ddfdf`（19 个提交，PR155–163，31 个文件）。包含餐厅极速偷师与指定好友送花（亲密度满额跳过）、已完成待召回偷师展示与累计熟练度、自动雇佣特长品阶/岗位对口排班与 max=0 空位修复、自动研发食材数探测与浅色弹窗修复、`GrowthFundPendingGift.gift_id` 改为 string、牧场喂养回包余量复核、好友基础缓存持久化与餐厅页预热等。
 - 合并方式：在 `.temp/chenawsl-sync` 合并 `FETCH_HEAD=3f15e4f`，无冲突（仅 `account-config-rules.ts` 与 `bulk-account-settings.mjs` 同文件自动合并）；保留本地 12 个覆盖文件与既有功能。同步 31 个文件到工作区并镜像 core/web dist。
 - 验证：core `tsc`（core + client，强制重建）通过；web `vue-tsc -b` 与 `vite build` 通过；相关 core 测试 194/194 通过（`yishu-sell-config.test.js` 仍为本地既有失败，与本次更新无关），web 测试 374/374 通过。
-- 服务：14:53 重启 3008 服务（新 PID 8960），新构建前端已上线（入口引用 `assets/index-CLJeWb9_.js`），日志出现更新后的 `restaurant_auto` 统一调度。账号 3「开心。」已登录在线；账号 2「永远」本次启动前换 Code `fetch failed`；账号 1「喧嚣」AppStore2 刷新凭据 `code=-109` 被拒，二者均需稍后重试或重新扫码。`.deployed-commit` 已更新为 `3f15e4f…`。
+- 服务：14:53 重启 3008 服务（新 PID 8960），新构建前端已上线（入口引用 `assets/index-CLJeWb9_.js`），日志出现更新后的 `restaurant_auto` 统一调度。账号 3「开心。」、账号 2「永远」（启动时 `fetch failed` 重试后恢复）已登录在线；账号 1「喧嚣」AppStore2 刷新凭据 `code=-109` 被拒，需要重新扫码。`.deployed-commit` 已更新为 `3f15e4f…`。
