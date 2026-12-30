@@ -169,3 +169,10 @@
 - 更新方式：`D:/Data/TeleAgent的工作空间/.temp/apply-update-16d6cdeb.mjs` 按 GitHub compare 应用文本 patch 并校验 Git blob SHA；worker.ts 用合并版（上游 4 处 `runWithLedgerSource` 货币流水归因 + 本地 `initialFriendCheckDone` 门控移除，0 冲突）；旧文件备份在 `qq-farm-bot-404.source-backup-20261221-11323497`。dry-run 与实应用均 77 应用 + 1 合并 + 2 wasm 单独处理 + 0 失败。
 - WASM：QQ 版 `tsdk.wasm` 与新增 `tsdk-v3.9.0.1797585980.wasm` 从 GitHub API raw 拉取，sha1 校验一致、161134 字节；`tsdk-runtime.ts` 的 `TSDK_VERSION` 改为 `v3.9.0.1797585980`、`TSDK_SHA256` 改为 `f8c532f8a58ef6bd4db16de31d1713a5bdbc1df77bfe8f74465b392e6a61e0b3`，落地 sha256 校验一致；微信版 `tsdk-wx.wasm` 不变（v3.9.0.1797585237 / `8d7225d9…`）。
 - 验证：core `tsc` 与 `tsc -p tsconfig.client.json` 均通过；`vite build` 通过；20:23 重启 3008 服务（PID 5816），新 QQ TSDK `v3.9.0.1797585980` 初始化成功，「永远」(Lv127)、「喧嚣」(Lv129，此前掉线账号本次已恢复登录)、「开心。」(Lv138) 三账号全部登录成功，牧场巡查/清理/升级检测正常。`.deployed-commit` 已写入 `16d6cdeb…`。watchdog 已恢复。
+
+## 2026-12-30 更新到 ba70bd9（餐厅、图鉴、稀有商店等）
+
+- 上游仓库 `muyuewang/qq-farm-bot-404`；从 `21ab0907` 更新到 `ba70bd9bc62e3fd13843d83a41a6dff4fb974e8d`（17 个提交，61 个文件）。包含餐厅安全自动化调度/预算、装修编辑器与深色模式、餐厅策略面板修复、图鉴任务/分享修复、稀有商店相关修复等。
+- 合并方式：在 `.temp/chenawsl-sync` 合并上游并解决 `core/src/core/worker.ts` 冲突；保留本地“移除 `initialFriendCheckDone` 牧场门控”修复，同时移除新增的餐厅调度对好友首轮巡查的等待。同步 62 个文件到工作区，`.env` 未覆盖；本地覆盖同步回 `qqfarm-local/local-overrides/`。
+- 验证：core `tsc`（core + client）通过；web `vue-tsc -b` 与 `vite build` 通过；相关 core 测试 102/102、web 测试 373/373 通过。
+- 服务：09:30 重启 3008 服务（PID 14036）。账号登录状态：喧嚣（App Store 刷新 -109）、永远（启动前换 Code fetch failed）、开心。（NapCat QQ 未登录）均未上线，属于登录凭据/NapCat 状态问题，与本次更新无关。`.deployed-commit` 已更新为 `ba70bd9…`。
