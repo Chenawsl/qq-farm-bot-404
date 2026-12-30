@@ -147,7 +147,7 @@ let ranchDeferredUntil = 0;
 
 let restaurantDeferredUntil = 0;
 function restaurantNextRunAt(): number {
-    if (!unifiedSchedulerRunning || !initialFarmCheckDone || !initialFriendCheckDone || farmTaskRunning || friendTaskRunning
+    if (!unifiedSchedulerRunning || !initialFarmCheckDone || farmTaskRunning || friendTaskRunning
         || !getAutomation().restaurant_auto_enabled) return Infinity;
     return Math.max(restaurantDeferredUntil, require('../services/restaurant-automation').nextRunAt());
 }
@@ -454,7 +454,6 @@ async function runFriendTick(auto: any): Promise<void> {
     // friend 总开关仍控制好友任务总入口；关闭时也要推进到期时间，避免调度器每秒空转。
     if (!auto.friend) {
         setNextFriendSchedule(nextFriendIntervalMs());
-        initialFriendCheckDone = true;
         return;
     }
 
