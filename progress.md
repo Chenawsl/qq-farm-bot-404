@@ -183,3 +183,10 @@
 - 合并方式：在 `.temp/chenawsl-sync` 合并 `FETCH_HEAD=3f15e4f`，无冲突（仅 `account-config-rules.ts` 与 `bulk-account-settings.mjs` 同文件自动合并）；保留本地 12 个覆盖文件与既有功能。同步 31 个文件到工作区并镜像 core/web dist。
 - 验证：core `tsc`（core + client，强制重建）通过；web `vue-tsc -b` 与 `vite build` 通过；相关 core 测试 194/194 通过（`yishu-sell-config.test.js` 仍为本地既有失败，与本次更新无关），web 测试 374/374 通过。
 - 服务：14:53 重启 3008 服务（新 PID 8960），新构建前端已上线（入口引用 `assets/index-CLJeWb9_.js`），日志出现更新后的 `restaurant_auto` 统一调度。账号 3「开心。」、账号 2「永远」（启动时 `fetch failed` 重试后恢复）已登录在线；账号 1「喧嚣」AppStore2 刷新凭据 `code=-109` 被拒，需要重新扫码。`.deployed-commit` 已更新为 `3f15e4f…`。
+
+## 2026-12-30 更新到 cf1dabc（餐厅自动偷师建档与日志中文标签）
+
+- 上游仓库 `muyuewang/qq-farm-bot-404`；从 `3f15e4f5b20c7a313d5087bd44f8555ca89ddfdf` 更新到 `cf1dabc6ce97bc2e8c2425c7fca0e4d0ef953fb0`（2 个提交，PR164，10 个文件）。包含餐厅自动偷师好友建档与菜系等级筛选优化、餐厅日志中文事件标签与模块映射扩充等。
+- 合并方式：在 `.temp/chenawsl-sync` 合并，仅 `core/src/core/worker.ts` 注释冲突（采用上游说明，保留本地移除 `initialFriendCheckDone` 门控），`web/src/utils/runtime-log.ts` 自动合并（保留本地按模块裁剪日志）；同步 10 个文件到工作区并镜像 core/web dist。
+- 验证：core `tsc`（core + client，强制重建）通过；web `vue-tsc -b` 与 `vite build` 通过；餐厅相关 core 测试 71/71 通过，web 测试 375/375 通过。
+- 服务：18:02 重启 3008 服务（新 PID 13828），新构建前端已上线（入口引用 `assets/index-DbCXbZFK.js`），日志显示餐厅自动调度已接入。三个账号「喧嚣」「永远」「开心。」均已登录在线。`.deployed-commit` 已更新为 `cf1dabc…`。
