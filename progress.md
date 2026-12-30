@@ -190,3 +190,11 @@
 - 合并方式：在 `.temp/chenawsl-sync` 合并，仅 `core/src/core/worker.ts` 注释冲突（采用上游说明，保留本地移除 `initialFriendCheckDone` 门控），`web/src/utils/runtime-log.ts` 自动合并（保留本地按模块裁剪日志）；同步 10 个文件到工作区并镜像 core/web dist。
 - 验证：core `tsc`（core + client，强制重建）通过；web `vue-tsc -b` 与 `vite build` 通过；餐厅相关 core 测试 71/71 通过，web 测试 375/375 通过。
 - 服务：18:02 重启 3008 服务（新 PID 13828），新构建前端已上线（入口引用 `assets/index-DbCXbZFK.js`），日志显示餐厅自动调度已接入。三个账号「喧嚣」「永远」「开心。」均已登录在线。`.deployed-commit` 已更新为 `cf1dabc…`。
+
+## 2026-12-30 更新到 7a15698（餐厅装修预览/房间可视化与结清偷师学费）
+
+- 上游仓库 `muyuewang/qq-farm-bot-404`；从 `cf1dabc6ce97bc2e8c2425c7fca0e4d0ef953fb0` 更新到 `7a15698c36ea3eda2db41ce83780693dfeadaea7`（3 个提交，PR166/167，66 个文件，+4459/-311）。包含：装修保存预览、房间比例朝向可视化、概览/生涯/仓库展示优化；接入 `PayStudyTuition` 结清偷师待缴学费（1054111）并补齐阻塞终态提示；新增 `RestaurantFurniture.json`、`RestaurantLevel.json` 及配套家具/物品资源。
+- 合并方式：在 `.temp/chenawsl-sync` 执行 `git merge --no-commit --no-ff FETCH_HEAD`，无冲突；`web/src/utils/runtime-log.ts` 自动合并（保留本地 `pruneRuntimeLogsByModule`，新增 `restaurant_study_pay_tuition` 中文标签）。合并提交 `7c3dab6`。
+- 验证：core `tsc`（core + client，强制重建）通过；web `vue-tsc -b` 与 `vite build` 通过（新入口 `assets/index-CSIikRfT.js`，餐厅 chunk `Restaurant-DEwemoYz.js`）；core 餐厅测试 74/74 通过，web 测试 377/377 通过。
+- 同步与部署：运行 `.temp/sync-to-workspace2.mjs` 同步源码并回写本地覆盖；用 Node `fs.cpSync` 替换工作区 `core/dist`、`web/dist` 为新构建。20:09 重启 3008 服务（旧 PID 13828，新监听 PID 12952），新前端已上线；三个账号「喧嚣」「永远」「开心。」均 `running=true`，日志显示餐厅自动化已接入统一调度。`.deployed-commit` 已更新为 `7a15698…`。
+- 本次仅更新本地部署，未推送到 GitHub。
