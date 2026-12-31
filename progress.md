@@ -198,3 +198,11 @@
 - 验证：core `tsc`（core + client，强制重建）通过；web `vue-tsc -b` 与 `vite build` 通过（新入口 `assets/index-CSIikRfT.js`，餐厅 chunk `Restaurant-DEwemoYz.js`）；core 餐厅测试 74/74 通过，web 测试 377/377 通过。
 - 同步与部署：运行 `.temp/sync-to-workspace2.mjs` 同步源码并回写本地覆盖；用 Node `fs.cpSync` 替换工作区 `core/dist`、`web/dist` 为新构建。20:09 重启 3008 服务（旧 PID 13828，新监听 PID 12952），新前端已上线；三个账号「喧嚣」「永远」「开心。」均 `running=true`，日志显示餐厅自动化已接入统一调度。`.deployed-commit` 已更新为 `7a15698…`。
 - 本次仅更新本地部署，未推送到 GitHub。
+
+## 2026-12-31 更新到 a1a9a1a（牧场自动培育闪耀幼崽与餐厅适配）
+
+- 上游仓库 `muyuewang/qq-farm-bot-404`；从 `7a15698c36ea3eda2db41ce83780693dfeadaea7` 更新到 `a1a9a1a8d233ee88f5be799f642e002b143f172a`（PR168–174 合并，共 44 个文件，+4026/-274）。主要内容：牧场自动培育闪耀幼崽（全极曜补图鉴、点券开关/上限、参与动物多选、独立自动放养开关、账号级培育休眠、Beta 提示与日志）；餐厅自动调岗/按灶台配比雇佣、偷师满位续扫、场景进入拒绝处理、兼职工资 1054321 退避、任务面板暗色主题适配等。
+- 合并方式：在 `.temp/chenawsl-sync` 合并 `FETCH_HEAD`，仅 `core/src/services/ranch/automation.ts` 两处冲突；解决时保留本地独立好友巡查随机间隔与 `ownNextCheckAt`/`friendNextCheckAt` 字段，同时合并上游 `ranch_lab_auto`/`labWork`/`labPause`/`labWakeAt` 调度门控。`web/src/utils/runtime-log.ts` 自动合并（新增 `restaurant_change_staff_job`、`restaurant_rebalance_staff` 标签，保留本地 `pruneRuntimeLogsByModule`）。合并提交 `048bc48`。
+- 验证：core `tsc`（core + client，强制重建）通过；web `vue-tsc -b` 与 `vite build` 通过（新入口 `assets/index-CK7DTIcY.js`，餐厅 chunk `Restaurant-C72VWZhL.js`）；core 牧场/餐厅测试 223/223 通过，web 测试 382/382 通过。
+- 同步与部署：运行 `.temp/sync-to-workspace2.mjs` 同步源码并回写本地覆盖；用 Node `fs.cpSync` 替换工作区 `core/dist`、`web/dist`。12:45 重启 3008 服务（旧 PID 12952，新监听 PID 6948），新前端已上线。账号状态：`喧嚣` running=true；`永远` 启动前刷新凭据 -109 被拒（需重新扫码应用宝授权）；`开心。` QQ 自动换 Code 失败：NapCat 里的 QQ 未登录（需重新扫码 QQ）。`.deployed-commit` 已更新为 `a1a9a1a…`。
+- 本次仅更新本地部署，未推送到 GitHub。
