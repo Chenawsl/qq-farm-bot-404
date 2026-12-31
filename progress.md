@@ -206,3 +206,11 @@
 - 验证：core `tsc`（core + client，强制重建）通过；web `vue-tsc -b` 与 `vite build` 通过（新入口 `assets/index-CK7DTIcY.js`，餐厅 chunk `Restaurant-C72VWZhL.js`）；core 牧场/餐厅测试 223/223 通过，web 测试 382/382 通过。
 - 同步与部署：运行 `.temp/sync-to-workspace2.mjs` 同步源码并回写本地覆盖；用 Node `fs.cpSync` 替换工作区 `core/dist`、`web/dist`。12:45 重启 3008 服务（旧 PID 12952，新监听 PID 6948），新前端已上线。账号状态：`喧嚣` running=true；`永远` 启动前刷新凭据 -109 被拒（需重新扫码应用宝授权）；`开心。` QQ 自动换 Code 失败：NapCat 里的 QQ 未登录（需重新扫码 QQ）。`.deployed-commit` 已更新为 `a1a9a1a…`。
 - 本次仅更新本地部署，未推送到 GitHub。
+
+## 2026-12-31 更新到 a851d79（全站 UI 美化、餐厅与牧场修复）
+
+- 上游仓库 `muyuewang/qq-farm-bot-404`；从 `a1a9a1a8d233ee88f5be799f642e002b143f172a` 更新到 `a851d797fd2d76721041aa48f9ffca0c3be74d53`（PR184/185 等，85 个文件，+4874/-1802）。主要内容：全站 UI 美化与三场景主题统一、概览布局调整；餐厅极速偷师优先级/自动白名单/机器人兜底、低库存百分比补货、当前订单三态与离线结算摘要、策略表单冲突修复；牧场罐头容器已满跳过+冷却、爆单奖励轨道映射、开业大吉开关；偷师/查看等修复。
+- 合并方式：在 `.temp/chenawsl-sync` 执行 `git merge --no-commit --no-ff FETCH_HEAD`，仅 `web/src/components/ranch/RanchOverview.vue` 两处冲突；保留本地牧场巡查倒计时/刷新状态栏、牧场生涯与今日统计面板，错误提示改用上游主题样式；本地夜间模式切换、账号设置与独立好友巡查逻辑均保留。合并提交 `1cfd366`。
+- 验证：core `tsc`（core + client，强制重建）通过；web `vue-tsc -b` 与 `vite build` 通过（新入口 `assets/index-BobAXP0c.js`，餐厅 chunk `Restaurant-BFRoEE-i.js`）；core 牧场/餐厅测试 238/238 通过，web 测试 387/387 通过。
+- 同步与部署：运行 `.temp/sync-to-workspace2.mjs` 同步源码并回写本地覆盖；Node `fs.cpSync` 替换工作区 `core/dist`、`web/dist`。19:15 重启 3008 服务（旧 PID 11868，新监听 PID 7596），页面已引用新入口；`喧嚣` running=true（登录成功），`永远` 启动前刷新凭据 -109 被拒（需重新扫码应用宝授权），`开心。` QQ 自动换 Code 失败：NapCat 里 QQ 未登录（需重新扫码 QQ）。`.deployed-commit` 已更新为 `a851d79…`。
+- 本次仅更新本地部署，未推送到 GitHub。
