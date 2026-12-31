@@ -412,6 +412,7 @@ const ROUTES: Record<string, [string, string, string, string]> = {
     candidates: ['restaurantpb.RestaurantStaffService', 'GetStaffCandidates', 'RestaurantGetStaffCandidatesRequest', 'RestaurantGetStaffCandidatesResponse'],
     records: ['restaurantpb.RestaurantStaffService', 'GetEmploymentRecords', 'RestaurantGetEmploymentRecordsRequest', 'RestaurantGetEmploymentRecordsResponse'],
     hire: ['restaurantpb.RestaurantStaffService', 'HireStaff', 'RestaurantHireStaffRequest', 'RestaurantHireStaffResponse'],
+    changeStaffJob: ['restaurantpb.RestaurantStaffService', 'ChangeStaffJob', 'RestaurantChangeStaffJobRequest', 'RestaurantChangeStaffJobResponse'],
     previewDismissStaff: ['restaurantpb.RestaurantStaffService', 'PreviewDismissStaff', 'RestaurantPreviewDismissStaffRequest', 'RestaurantPreviewDismissStaffResponse'],
     dismissStaff: ['restaurantpb.RestaurantStaffService', 'DismissStaff', 'RestaurantDismissStaffRequest', 'RestaurantDismissStaffResponse'],
     previewResignEmployment: ['restaurantpb.RestaurantStaffService', 'PreviewResignEmployment', 'RestaurantPreviewResignEmploymentRequest', 'RestaurantPreviewResignEmploymentResponse'],
@@ -452,7 +453,12 @@ const ROUTES: Record<string, [string, string, string, string]> = {
     activityOperate: ['activitypb.ActivityService', 'Operate', 'RestaurantActivityOperateRequest', 'ActivityOperateReply'],
 };
 
-async function rpc(route: string, input: any = {}, writing = false): Promise<any> {
+async function rpc(
+    route: string,
+    input: any = {},
+    writing = false,
+    options?: { expectedErrorCodes?: readonly number[] },
+): Promise<any> {
     const round = currentRound();
     const cleanup = route === 'leaveFriend';
     const count = writing && !cleanup && route !== 'enterFriend';
@@ -469,6 +475,7 @@ async function rpc(route: string, input: any = {}, writing = false): Promise<any
     let reply;
     try {
         reply = await network.sendMsgAsync(`gamepb.${service}`, method, body, {
+            ...(options?.expectedErrorCodes?.length ? { expectedErrorCodes: options.expectedErrorCodes } : {}),
             beforeSend: () => cleanup ? null : (round && guard(count)) || context?.check(`gamepb.${service}`, method) || null,
             onSent: () => {
                 sent = true;
