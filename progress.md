@@ -214,3 +214,11 @@
 - 验证：core `tsc`（core + client，强制重建）通过；web `vue-tsc -b` 与 `vite build` 通过（新入口 `assets/index-BobAXP0c.js`，餐厅 chunk `Restaurant-BFRoEE-i.js`）；core 牧场/餐厅测试 238/238 通过，web 测试 387/387 通过。
 - 同步与部署：运行 `.temp/sync-to-workspace2.mjs` 同步源码并回写本地覆盖；Node `fs.cpSync` 替换工作区 `core/dist`、`web/dist`。19:15 重启 3008 服务（旧 PID 11868，新监听 PID 7596），页面已引用新入口；`喧嚣` running=true（登录成功），`永远` 启动前刷新凭据 -109 被拒（需重新扫码应用宝授权），`开心。` QQ 自动换 Code 失败：NapCat 里 QQ 未登录（需重新扫码 QQ）。`.deployed-commit` 已更新为 `a851d79…`。
 - 本次仅更新本地部署，未推送到 GitHub。
+
+## 2026-12-31 更新到 4f8937b（账号启停防抖、推送渠道、牧场/餐厅修复）
+
+- 上游仓库 `muyuewang/qq-farm-bot-404`；从 `a851d797fd2d76721041aa48f9ffca0c3be74d53` 更新到 `4f8937b712e4dd9e45a9d447637f5fab5ec49c71`（PR186–191 等，41 个文件，+2715/-182）。主要内容：账号管理启停防抖、过渡态与后端防重入竞态修复；通知推送渠道移植 qinglong 并修复非 Webhook 接口地址显示；餐厅补货真实增量核验与概览页库存预警自动刷新；牧场自动放养闪耀幼崽图鉴排序修复、自动培育与闪耀图鉴领奖闭环；统一账号设置模块卡片图标并修复稀有商店与餐厅图标缺失。
+- 合并方式：在 `.temp/chenawsl-sync` 执行 `git merge --no-commit --no-ff FETCH_HEAD`，冲突仅 `core/src/controllers/admin/account-routes.ts`；采用上游推送渠道校验与参数透传（含 SMTP、`params`），保留本地账号标识逻辑（`appendAccountLabel`/`formatAccountLabel`）用于下线提醒测试标题与内容。合并提交 `3584cf5`。
+- 验证：core+client `tsc`（强制重建）通过；web `vue-tsc -b` 与 `vite build` 通过（新入口 `assets/index-BN4U4GbC.js`，餐厅 chunk `Restaurant-CdGzcrZ-.js`）；core 目标测试 264/265 通过（唯一失败为 `current-change-coverage` 将未跟踪的 `node_modules` 当作改动，属环境噪声），web 测试 401/401 通过。
+- 同步与部署：运行 `.temp/sync-to-workspace2.mjs` 同步源码并回写本地覆盖；Node `fs.cpSync` 替换工作区 `core/dist`、`web/dist`。21:35 重启 3008 服务（旧 PID 7596，新监听 PID 12080），页面已引用新入口。账号状态：`喧嚣` running=true（登录成功）；`永远` 启动前刷新凭据 -109 被拒（需重新扫码应用宝授权）；`开心。` QQ 自动换 Code 失败（NapCat 里 QQ 未登录，需重新扫码 QQ）。`.deployed-commit` 已更新为 `4f8937b…`。
+- 本次仅更新本地部署，未推送到 GitHub。
